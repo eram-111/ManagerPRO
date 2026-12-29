@@ -458,8 +458,8 @@ class CompareEngineTests(unittest.TestCase):
         with self.assertRaises(ComparisonError):
             compare_inspections([dup_item], [dup_item, dup_item])
 
-        # Invalid item IDs.
-        for bad_id in (None, "", "   ", 1, True):
+        # Invalid item IDs (including surrounding whitespace).
+        for bad_id in (None, "", "   ", " 1", "1 ", 1, True):
             with self.assertRaises(ComparisonError):
                 compare_inspections([{"itemId": bad_id, "rating": 4}], [])
 
@@ -497,8 +497,18 @@ class CompareEngineTests(unittest.TestCase):
             with self.assertRaises(ComparisonError):
                 compare_inspections([dup_item], [bad_obs])
 
-        # Media ID validation: reject paths, URLs, bare strings, blanks.
-        for bad_media in ("photo-1", ["file:///tmp/a.jpg"], ["https://example.invalid/a.jpg"], ["/abs/a.jpg"], ["a\\b"], [" "]):
+        # Media ID validation: reject paths, relative paths, URLs, padded IDs, bare strings, blanks.
+        for bad_media in (
+            "photo-1",
+            ["file:///tmp/a.jpg"],
+            ["https://example.invalid/a.jpg"],
+            ["/abs/a.jpg"],
+            ["photos/a.jpg"],
+            ["a\\b"],
+            [" photo-1"],
+            ["photo-1 "],
+            [" "],
+        ):
             with self.assertRaises(ComparisonError):
                 compare_inspections([dup_item], [{"itemId": "1", "rating": 3, "mediaIds": bad_media}])
 
@@ -513,16 +523,111 @@ class CompareEngineTests(unittest.TestCase):
             with self.assertRaises(ComparisonError):
                 compare_inspections([dup_item], [], current_revision=bad_rev)
 
+    def test_unversioned_and_premarked_stale_suggestions_stay_stale(self):
+        baseline = [
+            {"itemId": "1", "room": "Hall", "name": "Wall", "rating": 4, "note": ""},
+            {"itemId": "2", "room": "Hall", "name": "Door", "rating": 4, "note": ""},
+            {"itemId": "3", "room": "Hall", "name": "Trim", "rating": 4, "note": ""},
+        ]
+        observations = [
+            {"itemId": "1", "state": "rated", "rating": 2, "note": "Scuffed"},
+            {"itemId": "2", "state": "rated", "rating": 2, "note": "Dent"},
+            {"itemId": "3", "state": "rated", "rating": 4, "note": "Repainted"},
+        ]
+        suggestions = [
+            {"itemId": "1", "value": "damage", "reason": "No revision attached", "evidenceIds": []},
+            {"itemId": "2", "value": "damage", "reason": "Note changed", "evidenceIds": [], "revision": 3, "stale": True},
+            {"itemId": "3", "value": "damage", "reason": "Pre-flagged stale", "evidenceIds": [], "revision": 3, "stale": True},
+        ]
+        result = compare_inspections(baseline, observations, suggestions=suggestions, current_revision=3)
+        by_id = {row["itemId"]: row for row in result["rows"]}
+
+        self.assertTrue(by_id["1"]["suggestion"]["stale"])
+        self.assertEqual(by_id["1"]["suggestion"]["staleReasons"], ["revision_missing"])
+        self.assertTrue(by_id["2"]["suggestion"]["stale"])
+        self.assertEqual(by_id["2"]["suggestion"]["staleReasons"], ["marked_stale"])
+        self.assertTrue(by_id["3"]["suggestion"]["stale"])
+        self.assertEqual(by_id["3"]["suggestion"]["staleReasons"], ["marked_stale", "not_worse"])
+        self.assertEqual(result["summary"]["staleSuggestionItemIds"], ["1", "2", "3"])
+
+        with self.assertRaises(ComparisonError):
+            compare_inspections(
+                [baseline[0]],
+                [observations[0]],
+                suggestions=[{"itemId": "1", "value": "damage", "reason": "Bad flag", "stale": "yes"}],
+            )
+
+    def test_b1_draft_snapshot_shapes_interoperate(self):
+        # Move-out draft shape emitted by server/inspections.py (extra observationDate allowed).
+        move_out_checklist = [
+            {"itemId": "1", "room": "Entry", "name": "Door", "ageAtMoveIn": "2 years", "rating": 5, "note": "", "mediaIds": ["in-1"]},
+            {"itemId": "2", "room": "Entry", "name": "Walls", "ageAtMoveIn": "Fresh", "rating": None, "note": "Blocked", "mediaIds": []},
+        ]
+        move_out_obs = [
+            {
+                "itemId": "1",
+                "state": "rated",
+                "rating": 3,
+                "note": "Deep scratch",
+                "mediaIds": ["out-1"],
+                "finalLabel": "damage",
+                "observationDate": "2026-12-15",
+            },
+            {
+                "itemId": "2",
+                "state": "not_inspected",
+                "rating": None,
+                "note": "Still blocked",
+                "mediaIds": [],
+                "finalLabel": None,
+                "observationDate": "2026-12-15",
+            },
+        ]
+        out = compare_inspections(move_out_checklist, move_out_obs)
+        self.assertEqual(out["summary"]["counts"], {"worse": 1, "better": 0, "same": 0, "uncomparable": 1})
+        self.assertEqual(out["summary"]["unresolvedDeclineItemIds"], [])
+        self.assertEqual(out["summary"]["missingBaselineItemIds"], ["2"])
+        self.assertEqual(out["summary"]["notInspectedItemIds"], ["2"])
+        self.assertEqual(set(out["rows"][0]["after"].keys()), OBS_KEYS)
+
+        # Move-in draft checklist omits historical rating/note/mediaIds.
+        move_in_checklist = [{"itemId": "1", "room": "Entry", "name": "Door", "ageAtMoveIn": "2 years"}]
+        move_in_obs = [
+            {
+                "itemId": "1",
+                "state": "rated",
+                "rating": 5,
+                "note": "Clean",
+                "mediaIds": [],
+                "finalLabel": None,
+                "observationDate": "2024-09-01",
+            }
+        ]
+        mi = compare_inspections(move_in_checklist, move_in_obs)
+        self.assertEqual(mi["summary"]["counts"], {"worse": 0, "better": 0, "same": 0, "uncomparable": 1})
+        self.assertEqual(mi["summary"]["newItemIds"], [])
+        self.assertEqual(mi["summary"]["unratedCurrentItemIds"], [])
+
     def test_inputs_are_not_mutated(self):
         baseline = [{"itemId": "1", "room": "Hall", "name": "Wall", "rating": 4, "note": "", "mediaIds": ["in-1"]}]
         observations = [{"itemId": "1", "state": "rated", "rating": 2, "note": "Dent", "mediaIds": ["out-1"]}]
-        suggestions = [{"itemId": "1", "value": "damage", "reason": "Hole", "evidenceIds": ["out-1"], "revision": 1}]
+        suggestions = [
+            {
+                "itemId": "1",
+                "value": "damage",
+                "reason": "Hole",
+                "evidenceIds": ["out-1"],
+                "revision": 1,
+                "details": {"source": "model-a"},
+            }
+        ]
         before_snap = copy.deepcopy((baseline, observations, suggestions))
 
         result = compare_inspections(baseline, observations, suggestions=suggestions, current_revision=2)
         result["rows"][0]["before"]["mediaIds"].append("mutated")
         result["rows"][0]["after"]["mediaIds"].append("mutated")
         result["rows"][0]["suggestion"]["evidenceIds"].append("mutated")
+        result["rows"][0]["suggestion"]["details"]["source"] = "tampered"
 
         self.assertEqual((baseline, observations, suggestions), before_snap)
 

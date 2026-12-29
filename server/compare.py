@@ -9,6 +9,7 @@ separate from manager-confirmed ``finalLabel`` decisions.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+import copy
 from typing import Any
 
 VALID_RATINGS = (1, 2, 3, 4, 5)
@@ -44,12 +45,9 @@ class ComparisonError(ValueError):
 
 
 def _normalize_item_id(value: Any, *, field: str = "itemId") -> str:
-    if not isinstance(value, str):
-        raise ComparisonError("itemId must be a non-empty string", field=field)
-    item_id = value.strip()
-    if not item_id:
-        raise ComparisonError("itemId must be a non-empty string", field=field)
-    return item_id
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ComparisonError("itemId must be a non-empty string without surrounding whitespace", field=field)
+    return value
 
 
 def _normalize_text(value: Any, *, item_id: str | None = None, field: str) -> str:
@@ -67,26 +65,27 @@ def _normalize_media_ids(value: Any, *, item_id: str | None = None, field: str =
         raise ComparisonError(f"{field} must be a list of media ID strings", item_id=item_id, field=field)
     seen: dict[str, None] = {}
     for entry in value:
-        if not isinstance(entry, str):
-            raise ComparisonError(f"{field} entries must be non-empty strings", item_id=item_id, field=field)
-        media_id = entry.strip()
-        if not media_id:
-            raise ComparisonError(f"{field} entries must be non-empty strings", item_id=item_id, field=field)
-        lowered = media_id.lower()
-        if lowered.startswith(_PATH_OR_URL_PREFIXES) or media_id.startswith("/") or "\\" in media_id:
+        if not isinstance(entry, str) or not entry or entry != entry.strip():
+            raise ComparisonError(
+                f"{field} entries must be non-empty strings without surrounding whitespace",
+                item_id=item_id,
+                field=field,
+            )
+        lowered = entry.lower()
+        if lowered.startswith(_PATH_OR_URL_PREFIXES) or "/" in entry or "\\" in entry:
             raise ComparisonError(
                 f"{field} must contain opaque media IDs, not file paths or URLs",
                 item_id=item_id,
                 field=field,
             )
-        seen[media_id] = None
+        seen[entry] = None
     return list(seen)
 
 
 def _normalize_revision(value: Any, *, item_id: str | None = None, field: str = "revision") -> int | None:
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    if type(value) is not int or value < 0:
         raise ComparisonError(f"{field} must be a non-negative integer", item_id=item_id, field=field)
     return value
 
@@ -95,7 +94,7 @@ def validate_rating(value: Any, *, item_id: str | None = None, field: str = "rat
     """Validate an integer 1-5 rating or None. Rejects booleans, strings, floats, and 0."""
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int) or value not in VALID_RATINGS:
+    if type(value) is not int or value not in VALID_RATINGS:
         raise ComparisonError(
             "rating must be an integer from 1 to 5 or null",
             item_id=item_id,
@@ -232,8 +231,16 @@ def _normalize_suggestion(
     revision = _normalize_revision(raw.get("revision"), item_id=item_id, field="suggestion.revision")
 
     stale_reasons: list[str] = []
-    if current_revision is not None and revision is not None and revision != current_revision:
-        stale_reasons.append("revision_mismatch")
+    if "stale" in raw:
+        if not isinstance(raw.get("stale"), bool):
+            raise ComparisonError("suggestion.stale must be a boolean", item_id=item_id, field="suggestion.stale")
+        if raw["stale"]:
+            stale_reasons.append("marked_stale")
+    if current_revision is not None:
+        if revision is None:
+            stale_reasons.append("revision_missing")
+        elif revision != current_revision:
+            stale_reasons.append("revision_mismatch")
     if "beforeRating" in raw:
         expected_before = validate_rating(
             raw.get("beforeRating"),
@@ -263,7 +270,7 @@ def _normalize_suggestion(
         else:
             stale_reasons.append("not_worse")
 
-    normalized = dict(raw)
+    normalized = copy.deepcopy(dict(raw))
     normalized["itemId"] = item_id
     normalized["value"] = value
     normalized["reason"] = reason
