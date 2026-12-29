@@ -256,7 +256,7 @@ class CompareEngineTests(unittest.TestCase):
                 "ageAtMoveIn": "10 years",
                 "rating": 4,
                 "note": "No chip",
-                "mediaIds": ["in-16", "in-16"],
+                "mediaIds": ["in-16"],
             }
         ]
         observations = [
@@ -265,7 +265,7 @@ class CompareEngineTests(unittest.TestCase):
                 "state": "rated",
                 "rating": 4,
                 "note": "New chip on the edge of the sink, 1 cm",
-                "mediaIds": ["out-16", "out-16-close", "out-16"],
+                "mediaIds": ["out-16", "out-16-close"],
             }
         ]
         row = compare_inspections(baseline, observations)["rows"][0]
@@ -502,7 +502,7 @@ class CompareEngineTests(unittest.TestCase):
             with self.assertRaises(ComparisonError):
                 compare_inspections([dup_item], [bad_obs])
 
-        # Media ID validation: reject paths, relative paths, URLs, dot segments, control chars, padded IDs, bare strings, blanks.
+        # Media ID validation: reject paths, relative paths, URLs, dot segments, control chars, any whitespace, duplicates, bare strings, blanks.
         for bad_media in (
             "photo-1",
             ["file:///tmp/a.jpg"],
@@ -519,12 +519,36 @@ class CompareEngineTests(unittest.TestCase):
             ["photo\n1"],
             ["photo\t1"],
             ["photo\x001"],
+            ["photo 1"],
+            ["photo\u00a01"],
             [" photo-1"],
             ["photo-1 "],
             [" "],
+            ["dup-1", "dup-1"],
         ):
             with self.assertRaises(ComparisonError):
                 compare_inspections([dup_item], [{"itemId": "1", "rating": 3, "mediaIds": bad_media}])
+
+        # Reject duplicate IDs on baseline mediaIds and suggestion evidenceIds as well.
+        with self.assertRaises(ComparisonError) as ctx:
+            compare_inspections([{**dup_item, "mediaIds": ["in-1", "in-1"]}], [])
+        self.assertEqual(ctx.exception.field, "before.mediaIds")
+        with self.assertRaises(ComparisonError) as ctx:
+            compare_inspections(
+                [dup_item],
+                [{"itemId": "1", "rating": 2, "note": "Scratch"}],
+                suggestions=[
+                    {
+                        "itemId": "1",
+                        "value": "damage",
+                        "reason": "Scratch visible",
+                        "evidenceIds": ["ev-1", "ev-1"],
+                        "revision": 1,
+                    }
+                ],
+                current_revision=1,
+            )
+        self.assertEqual(ctx.exception.field, "suggestion.evidenceIds")
 
         # Invalid container / bool / revision types.
         with self.assertRaises(ComparisonError):

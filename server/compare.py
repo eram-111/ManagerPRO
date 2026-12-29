@@ -63,11 +63,12 @@ def _normalize_media_ids(value: Any, *, item_id: str | None = None, field: str =
         return []
     if not isinstance(value, (list, tuple)):
         raise ComparisonError(f"{field} must be a list of media ID strings", item_id=item_id, field=field)
-    seen: dict[str, None] = {}
+    seen: set[str] = set()
+    result: list[str] = []
     for entry in value:
-        if not isinstance(entry, str) or not entry or entry != entry.strip():
+        if not isinstance(entry, str) or not entry or any(ch.isspace() for ch in entry):
             raise ComparisonError(
-                f"{field} entries must be non-empty strings without surrounding whitespace",
+                f"{field} entries must be non-empty strings without whitespace",
                 item_id=item_id,
                 field=field,
             )
@@ -84,8 +85,15 @@ def _normalize_media_ids(value: Any, *, item_id: str | None = None, field: str =
                 item_id=item_id,
                 field=field,
             )
-        seen[entry] = None
-    return list(seen)
+        if entry in seen:
+            raise ComparisonError(
+                f"Duplicate ID {entry!r} in {field}",
+                item_id=item_id,
+                field=field,
+            )
+        seen.add(entry)
+        result.append(entry)
+    return result
 
 
 def _normalize_revision(value: Any, *, item_id: str | None = None, field: str = "revision") -> int | None:
