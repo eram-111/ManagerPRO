@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import struct
 from tempfile import TemporaryDirectory
@@ -38,7 +39,7 @@ def fake_png() -> bytes:
 
 
 def fake_webp() -> bytes:
-    body = b"WEBPVP8 " + b"\x04\x00\x00\x00test"
+    body = b"WEBPVP8 " + struct.pack("<I", 4) + b"test"
     return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
@@ -142,6 +143,11 @@ class MediaStoreTests(unittest.TestCase):
         self.assertEqual(got_bytes, photo)
         self.assertEqual(len(stored_files(self.root)), 1)
         self.assertEqual(temp_files(self.root), [])
+        # Private POSIX permissions on directories (0700) and stored object (0600).
+        if os.name == "posix":
+            for private_dir in (self.root, self.root / ".tmp", self.root / "objects", stored_files(self.root)[0].parent):
+                self.assertEqual(private_dir.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(stored_files(self.root)[0].stat().st_mode & 0o777, 0o600)
 
     def test_all_supported_photo_and_voice_formats(self):
         cases = [
@@ -341,6 +347,21 @@ class MediaStoreTests(unittest.TestCase):
         in_photos = list_media(self.db, inspection_id="in-demo", observation_date="2024-09-01")
         self.assertEqual([r["mediaId"] for r in in_photos], ["p-in-3"])
 
+        # Undated media linked with a specific observation_date still appears when filtering by date without item_id.
+        undated = fake_jpeg(b"undated-link")
+        store_media(
+            self.db,
+            "p-undated",
+            undated,
+            content_type="image/jpeg",
+            owner=self.owner_out,
+            checksum=digest(undated),
+            storage_root=self.root,
+        )
+        link_media(self.db, "p-undated", inspection_id="out-demo", item_id="4", observation_date="2026-12-18")
+        dec18 = list_media(self.db, inspection_id="out-demo", observation_date="2026-12-18")
+        self.assertEqual([r["mediaId"] for r in dec18], ["p-undated"])
+
         # verify_item_media confirms ownership and linkage.
         verified = verify_item_media(self.db, inspection_id="out-demo", item_id="3", media_ids=["p-out-3", "v-out-3"])
         self.assertEqual([r["mediaId"] for r in verified], ["p-out-3", "v-out-3"])
@@ -414,10 +435,13 @@ class MediaStoreTests(unittest.TestCase):
             (b"<svg></svg>", "image/svg+xml"),
             (b"<script>alert(1)</script>", "image/jpeg"),
             (fake_png(), "image/jpeg"),
+            (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + b"\x00\x00\x00\x00IEND\xaeB`\x82", "image/png"),
+            (b"RIFF\x04\x00\x00\x00WEBP", "image/webp"),
             (fake_jpeg()[:-2], "image/jpeg"),
             (fake_jpeg(), "audio/mp4"),
             (fake_ftyp(b"heic"), "audio/mp4"),
             (fake_ftyp(b"isom", b"heic"), "audio/mp4"),
+            (b"ID3<script>alert(1)</script>", "audio/mpeg"),
             (b"not-a-wav-file-at-all", "audio/wav"),
         ]
         for payload, mime in bad_payloads:
@@ -554,6 +578,15 @@ class MediaStoreTests(unittest.TestCase):
 
         # Missing object is rejected.
         obj_file.unlink()
+        with self.assertRaises(MediaError) as ctx:
+            retrieve_media(self.db, "int-1", storage_root=self.root)
+        self.assertEqual(ctx.exception.status, 500)
+
+        # Symlinked ancestor directory (`objects/`) is rejected.
+        objects_dir = self.root / "objects"
+        real_copy = Path(self.folder.name) / "objects_real"
+        shutil.move(str(objects_dir), str(real_copy))
+        os.symlink(real_copy, objects_dir)
         with self.assertRaises(MediaError) as ctx:
             retrieve_media(self.db, "int-1", storage_root=self.root)
         self.assertEqual(ctx.exception.status, 500)

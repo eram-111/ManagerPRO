@@ -315,17 +315,17 @@ def _bytes_match_content_type(data: bytes, content_type: str) -> bool:
         return size >= 4 and data[:3] == b"\xff\xd8\xff" and data.endswith(b"\xff\xd9")
     if content_type == "image/png":
         return (
-            size >= 33
+            size >= 45
             and data[:8] == _PNG_SIGNATURE
             and struct.unpack_from(">I", data, 8)[0] == 13
             and data[12:16] == b"IHDR"
             and data.endswith(_PNG_IEND)
         )
     if content_type == "image/webp":
-        if size < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        if size < 20 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
             return False
         riff_size = struct.unpack_from("<I", data, 4)[0]
-        return 4 <= riff_size and riff_size + 8 <= size
+        return 12 <= riff_size and riff_size + 8 <= size and data[12:16] in (b"VP8 ", b"VP8L", b"VP8X")
     if content_type in ("image/heic", "image/heif"):
         parsed = _extract_ftyp_brands(data)
         if parsed is None:
@@ -351,7 +351,7 @@ def _bytes_match_content_type(data: bytes, content_type: str) -> bool:
         return size >= 28 and data[:4] == b"OggS"
     if content_type == "audio/mpeg":
         if size >= 10 and data[:3] == b"ID3":
-            return True
+            return data[3] in (2, 3, 4) and data[4] != 0xFF and all(b < 0x80 for b in data[6:10])
         if size >= 4 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0:
             version_bits = (data[1] >> 3) & 0x03
             layer_bits = (data[1] >> 1) & 0x03
@@ -382,8 +382,14 @@ def _resolve_object_path(storage_root: Path, object_key: str) -> Path:
         raise MediaError("Object key must be relative", status=500)
     root = Path(storage_root).resolve()
     raw_target = root / object_key
-    if raw_target.is_symlink() or raw_target.parent.is_symlink():
-        raise MediaError("Symlinked media objects are not allowed", status=500)
+    probe = raw_target
+    while probe != root:
+        if probe.is_symlink():
+            raise MediaError("Symlinked media objects are not allowed", status=500)
+        parent = probe.parent
+        if parent == probe:
+            break
+        probe = parent
     target = raw_target.resolve()
     if not target.is_relative_to(root):
         raise MediaError("Resolved media path escapes storage root", status=500)
@@ -469,7 +475,9 @@ def _check_owner_match(row: tuple[Any, ...], owner: Mapping[str, str] | None, *,
 
 
 def _write_verified_temp(storage_root: Path, data: bytes, expected_sha256: str, *, media_id: str) -> Path:
-    tmp_dir = Path(storage_root).resolve() / ".tmp"
+    root = Path(storage_root).resolve()
+    _prepare_dir(root)
+    tmp_dir = root / ".tmp"
     _prepare_dir(tmp_dir)
     fd, raw_tmp = tempfile.mkstemp(prefix=".upload-", dir=tmp_dir)
     tmp_path = Path(raw_tmp)
@@ -599,6 +607,7 @@ def store_media(
                 )
                 return _receipt_from_row(db, existing)
 
+            _prepare_dir(root / "objects")
             _prepare_dir(target_path.parent)
             os.replace(tmp_path, target_path)
             moved_new_object = True
@@ -782,8 +791,18 @@ def list_media(
         clauses.append("l.item_id = ?")
         params.extend([valid_inspection, valid_item])
     if valid_date is not None:
-        clauses.append("COALESCE(l.observation_date, m.observation_date) = ?" if join else "m.observation_date = ?")
-        params.append(valid_date)
+        if join:
+            clauses.append("COALESCE(l.observation_date, m.observation_date) = ?")
+            params.append(valid_date)
+        else:
+            clauses.append(
+                "(m.observation_date = ? OR EXISTS ("
+                "SELECT 1 FROM media_links l2 "
+                "WHERE l2.media_id = m.media_id AND l2.inspection_id = m.owner_inspection_id "
+                "AND l2.observation_date = ?"
+                "))"
+            )
+            params.extend([valid_date, valid_date])
     if media_kind is not None:
         clauses.append("m.media_kind = ?")
         params.append(media_kind)
