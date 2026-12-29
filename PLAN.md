@@ -15,24 +15,33 @@ The brief scores usefulness, working demo, quality of AI use and clarity equally
 
 If time remains before recording, show one useful extra after the four steps. My pick is an urgent work list with the missing smoke alarm and loose railing. The report should be accessible independently of contractor work.
 
-## Decisions for the owners
+## Approved decisions
 
 **D1 · Approved December 29.** Expo / React Native with TypeScript for Android, iOS and a phone-sized web demo. Python API with SQLite. The starter uses Flask and keeps files on the server behind the API.
 
 **D2 · Confirmed December 29.** “Not inspected” can be recorded with a reason. It has no numeric score. On Review, ask the manager to inspect and rate that item to continue. Highlight it, offer “Rate item” and “Save draft”, and keep Save & Next disabled until every current item is rated. Never require a new score for a missing historical baseline. If a manager later rates an item, retain the original observation and date separately.
 
+**D3–D6 · Approved December 29, 2026.** These are implementation requirements. The [task list](TASKS.md) identifies the remaining work.
+
+| ID | Approved behavior | Owners |
+| --- | --- | --- |
+| D3 | Use **Inbox** as the fourth tab. Combine move reminders, contractor replies and work updates. Each event opens its apartment or thread. | P4, P7 |
+| D4 | Sort Home by urgency and support single or multiple categories. Remind the manager on the day before each move and on the move date, using the building's time zone. Cancel stale reminders after a date change or completion. | P7 |
+| D5 | Add **Suggest labels from notes** to Review. When online, the manager can explicitly request suggestions even after skipping room AI. Skip, draft saves and reconnecting never trigger it. | M3, B3 |
+| D6 | Create a new Excel workbook for **each completed inspection** and a **monthly roll-up**. Retry safely without duplicating files. Draft saves do not create exports. | P8 |
+
+### Home filters and urgency (D4)
+
+- Select one or more work types (Move-in, Move-out, Repair, Pending contact, To-do) and one or more urgency categories (Unsafe, Overdue, Due today, Upcoming, Undated). An empty group includes all its categories. Tap a selected option again to remove it. **Clear filters** restores the whole queue.
+- Match any selected option within a group. Both groups must match the **same task**. For example, Move-in + Move-out with Overdue shows only overdue inspections of either kind. Pending contact is a subset of repairs. Unsafe work can also match a date category.
+- Filter open tasks first. Show each apartment once, with its highest-priority matching task and count of additional matches. Sort Unsafe → Overdue → Due today → Upcoming → Undated. Break ties by earliest due time, then unit number and building. Preserve filters while navigating tabs and opening an apartment.
+- Filtering Home only changes what the manager sees. It must never suppress reminders, hide Inbox events or change the apartment record.
+
+## Open decisions
+
 **Proposed report behavior for the workbook.** Make the comparison report available directly from the saved Review record. It can be finalized for the observation date after all rows are accounted for and all declines are reviewed, with explicit uninspected items shown as “Can't compare”. Exporting the report never advances the repair workflow, closes the inspection task or fills a missing score. This keeps the snow-covered floor unscored in the December 15 report and pending in the app.
 
-The following are pending proposals. Work on examples and tests without treating a pending choice as product policy. Record accepted decisions here with their date.
-
-| ID | Proposed choice | Why it matters |
-| --- | --- | --- |
-| D3 | Expand the temporary **Alerts** tab into **Inbox** for contractor replies, reminders and work updates. | Keeps communication one tap away. Home, Search and Contractors are already requested. |
-| D4 | Sort unsafe work first, then overdue, due today, upcoming, then undated, breaking ties by earliest due time and unit. Remind on the previous day and on the move date in the building's time zone. | Makes urgency reproducible. Timing and ordering are adjustable. |
-| D5 | Offer a separate, explicit “Suggest labels from notes” action on Review when online, even after skipping room AI. | A user can enter observations manually and opt into the judged AI comparison. Skip alone never starts AI. |
-| D6 | Produce a new workbook on inspection completion and a monthly roll-up. | Covers both reporting needs without creating a file on every keystroke. Confirm other triggering events and workbook columns before implementation. |
-
-Provider, model, mail domain, hosting, retention window and live credentials remain open. Use local fictional data until the owners choose them. No external services are configured here.
+The AI provider, model, mail domain, hosting, retention window, live credentials, exact reminder time and export columns remain open. Use local fictional data until the owners choose them. No external services are configured here.
 
 ## Phone experience
 
@@ -52,8 +61,8 @@ Suggested visual direction is a warm white background, dark text, one teal actio
 Both move-in and move-out use the apartment's checklist. A move-in establishes the baseline. A move-out compares against that tenancy's move-in. Never overwrite the earlier inspection.
 
 1. **Capture by room.** Show rooms with covered/remaining counts. Open a room to take photos, record voice or do both. Attach evidence to the correct inspection and room immediately. Upload shows progress, retry and cancel. For every missing or uncertain item, list its name and request a targeted photo or a specific spoken observation. Resubmit only those items. Allow switching to manual entry at any time. “Skip AI” asks “Are you sure you want to skip AI and enter ratings manually?” Cancel stays put. Confirm keeps local evidence and advances without starting further AI. Offline, route directly to manual entry with local media capture available.
-2. **Review.** Group all items by room, showing prior and current ratings, notes, evidence, any AI reason and editable labels. Show how many unresolved items remain and jump to the next one. Save & Next stays disabled while required ratings are missing, regardless of whether AI ran. D2 keeps an uninspected item in the draft and asks for its rating. Changing a rating recalculates the comparison and flags stale suggestions. Show only applicable labels. Save persists the manager's edits before advancing.
-3. **Choose repairs.** Each item's checkbox updates its room's checked, mixed or empty state. Tapping a mixed or empty room selects all, tapping a checked room clears all. Show evidence-backed repair or replacement suggestions separately. Applying suggestions replaces the set. After any manual change ask “Are you sure? This will remove your selection.” Cancel leaves it intact. Disable the action offline or with no valid suggestions. Save & Next commits the inspection, updates the apartment and resolves the inspection task. No selection ends the workflow. Otherwise create one work order with the selected lines, initially “Pending contractor contact”.
+2. **Review.** Group all items by room, showing prior and current ratings, notes, evidence, any AI reason and editable labels. Show how many unresolved items remain and jump to the next one. Save & Next stays disabled while required ratings are missing, regardless of whether AI ran. D2 keeps an uninspected item in the draft and asks for its rating. Changing a rating recalculates the comparison and flags stale suggestions. When online, offer **Suggest labels from notes** for declined items, including after Skip AI. Never fill ratings through this action. Show only applicable labels. Save persists the manager's edits before advancing.
+3. **Choose repairs.** Each item's checkbox updates its room's checked, mixed or empty state. Tapping a mixed or empty room selects all, tapping a checked room clears all. Show evidence-backed repair or replacement suggestions separately. Applying suggestions replaces the set. After any manual change ask “Are you sure? This will remove your selection.” Cancel leaves it intact. Disable the action offline or with no valid suggestions. Save & Next commits the inspection, updates the apartment, resolves the inspection task and queues the completion workbook once. No selection ends the workflow. Otherwise create one work order with the selected lines, initially “Pending contractor contact”.
 4. **Contact a contractor.** List existing contractors, a bottom-right + to add one and Skip to leave the work order pending. Choosing a contact offers Call or Email. Call opens the system dialer with the number only. Opening the dialer, cancelling or leaving a draft does not prove contact. Email opens an editable recipient, subject, attachment preview and message. See [server responsibilities](server/README.md) for drafting, delivery and replies. Failure here never rolls back the inspection.
 
 Once contacted, track awaiting estimate → estimate received → repair in progress → completed. Keep contact, quote and completion explicit. An estimate never marks a repair done. Apartment status is derived from all its open work, so one completed task cannot hide another.
@@ -74,6 +83,8 @@ Once contacted, track awaiting estimate → estimate received → repair in prog
 3. Switch between two units with the same number. Delay a room AI response, edit the original manually and switch back. Neither apartment receives a wrong or stale suggestion.
 4. Cancel both confirmation dialogs. Exercise mixed room selection, zero repairs, Skip, cancelled dialer and failed send. Confirm work and Home status after every branch.
 5. Request an email draft with one unclear photo. Retake it, inspect the attachments and confirm the estimate request. Replay one inbound reply twice. Expect one message and one alert. A lump sum stays unallocated, a manual price survives reanalysis.
-6. Reschedule a move, complete its inspection, then sync. Obsolete alerts disappear. Import a duplicate workbook and retry an export job. No duplicate baseline or overwritten report.
+6. Reschedule a move across a month boundary. Verify reminders for the previous local day and the move day. Complete the inspection, then sync. Obsolete reminders disappear. Confirm one completion workbook and one monthly roll-up even after retries. Import a duplicate workbook and confirm the baseline and earlier reports remain intact.
+7. Select Move-in and Move-out together, then add Overdue. A unit with only an overdue repair and an upcoming move must disappear. Clear filters, check one card per unit and open a reply in Inbox.
+8. Skip room AI, enter notes manually and return online. Confirm no AI request until tapping Suggest labels from notes. Check that missing observations stay blank and human edits survive.
 
 See [tasks and ownership](TASKS.md), [phone architecture](mobile/README.md), [server architecture](server/README.md) and the [shared contract](shared/README.md).

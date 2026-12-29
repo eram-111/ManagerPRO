@@ -8,7 +8,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsc work.test.ts --outDir .expo/tests --module commonjs --target es2022 --resolveJsonModule --esModuleInterop --skipLibCheck && node .expo/tests/mobile/work.test.js"
   },
   "dependencies": {
     "@expo/metro-runtime": "6.1.2",

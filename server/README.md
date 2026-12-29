@@ -38,6 +38,10 @@ The `demo` table is a rebuildable snapshot. Never put manager edits in it. Add m
 
 Finishing an inspection, updating the task list, creating an optional order and writing change records happen in one transaction. Enqueue external side effects only after durable intent is stored. Give each retry a stable key. Keep unverified media pending. Never return local file paths to devices.
 
+## Review suggestions (D5)
+
+On an explicit online request, use the selected declined items, confirmed before/after ratings, age and written notes. No photo or audio upload is required. Return evidence-based labels, explanations and abstentions for review. Skip AI, sync and draft saves never trigger a model call. Preserve manual decisions and reject stale revisions.
+
 ## Contractor loop
 
 1. Start a draft for the selected contractor and order lines. Include the email address, item names, rooms, condition descriptions and a request for an itemized cost estimate. The manager can write or edit the text.
@@ -50,4 +54,4 @@ Finishing an inspection, updating the task list, creating an optional order and 
 
 Keep the bundled template reader limited to trusted fixtures. For general uploads, use a maintained workbook library. Validate sheet names, required columns, tenancy mapping, unique IDs and ratings before committing. Preview errors by sheet, row and column. Preserve blanks and notes. Deduplicate imports by source fingerprint and tenancy. Prevent exported text from becoming a spreadsheet formula.
 
-Generate versioned event or monthly XLSX snapshots from persisted records, with a unique event or period key and a retryable job. Confirm D6 before scheduling. The judging report is a separate portable HTML or PDF export. Embed paired photos and final labels. Never embed private storage links, credentials or real contact data.
+D6 requires **both** a new XLSX file per completed inspection and a monthly workbook aggregating completed inspections. Enqueue the completion job in the same transaction as the saved inspection. A worker writes the file after commit. Give completion and monthly jobs distinct unique keys (completion event ID and reporting month respectively). Retries return the same export. A draft save or contractor contact never triggers a completion export. The judging report is a separate portable HTML or PDF export. Embed paired photos and final labels. Never embed private storage links, credentials or real contact data.

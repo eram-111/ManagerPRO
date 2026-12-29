@@ -12,6 +12,10 @@ The files in this folder connect the phone, API, report and test work. Change a 
 
 `maple-210` has the organizer's baseline only. `b1-101` has a future or due move-in, `b1-105` has an urgent repair, and `b1-201` has a quoted repair. The sample uses one tenancy per unit. Never treat a checklist number or a unit number alone as globally unique. No write endpoints exist yet.
 
+### Work queue and Inbox
+
+The demo index carries open tasks. Interpret `due` as a local ISO calendar day, or null for undated work. In this fixture `Urgent` means an unsafe repair linked to a score of 1. Use the portfolio's `asOf` for the demo. P7 needs building-local dates for live reminders and ranking. Apply [D4 filters](../PLAN.md#home-filters-and-urgency-d4) locally without changing source records. Keep the Inbox independent of Home filters. Demo replies come from `task.quote.reply`.
+
 ## Next interfaces to build against
 
 The following are proposed interface examples for parallel development. Use them in local tests until the corresponding endpoints merge. All example values below are fictional and unrelated to the judged apartment.
@@ -53,8 +57,8 @@ Change is one of `worse`, `better`, `same`, `uncomparable`. Label values are `no
 | Planned action | Input and output |
 | --- | --- |
 | PUT `/v1/media/{mediaId}` | Photo or voice bytes, type, owner, checksum. Return the same ID and verified receipt. Reject a different payload under an existing ID. |
-| POST `/v1/inspections/{id}/suggestions` | Scope to item IDs, evidence IDs, revision and purpose (rating, label or repair). Return suggestions with itemId, value, reason, evidenceIds and revision, plus unresolved IDs with prompts. Never apply suggestions in this endpoint. |
-| POST `/v1/inspections/{id}/finish` | Operation ID, confirmed revision and selected item IDs. Return inspection ID and optional work order ID. Replaying returns the same result. |
+| POST `/v1/inspections/{id}/suggestions` | Scope to item IDs, evidence IDs, revision and purpose (rating, label or repair). Return suggestions with itemId, value, reason, evidenceIds and revision, plus unresolved IDs with prompts. For D5, an explicit label request can use stored notes, age and confirmed scores with no media IDs. Reject unsupported labels and never apply suggestions in this endpoint. |
+| POST `/v1/inspections/{id}/finish` | Operation ID, confirmed revision and selected item IDs. Return inspection ID and optional work order ID. Schedule the D6 completion export once. Replay returns the same result without another export. |
 | POST `/v1/inspections/{id}/reports` | Reviewed revision and observation date. Return an immutable report ID with a download path. Export and finish have separate effects. |
 | GET `/v1/changes?after={cursor}` | Ordered upserts and deletions with operation IDs, next cursor and hasMore. Push pending changes to their ordinary resource endpoints before pulling. |
 

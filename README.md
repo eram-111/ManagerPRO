@@ -2,9 +2,9 @@
 
 A cross-platform property manager app in progress. Start with the [build plan and decisions](PLAN.md). Pick a [task](TASKS.md) and follow the [handoff guide](AGENTS.md) when working across machines.
 
-**Current starter** — A read-only Expo app with Home, Search, Contractors and a provisional Alerts tab. Browse **241 fictional apartments** in nine buildings, filter work by urgency, look up a unit, expand inspection history and view sample quotes. A Python Flask API imports the demo workbooks into SQLite.
+**Current starter** — A read-only Expo app with Home, Search, Contractors and Inbox. Browse **241 fictional apartments** in nine buildings, combine work types and urgency filters, look up units and browse move dates, sample replies and work updates. A Python Flask API imports the demo workbooks into SQLite.
 
-**Next** — Capture move-out observations, review AI labels, correct one and generate a report with paired photos. The four-stage editor, AI, contractor actions, live alerts, general Excel handling and offline write sync remain planned. See the [demo checklist](demo/README.md) for the December 30 deadline.
+**Next** — Capture move-out observations, review AI labels, correct one and generate a report with paired photos. The [approved decisions](PLAN.md#approved-decisions) include optional AI suggestions from notes, move reminders and both completion and monthly Excel exports. Those integrations, the four-stage editor, contractor actions and offline write sync remain planned. See the [demo checklist](demo/README.md) for the December 30 deadline.
 
 ## Run locally
 
@@ -48,6 +48,7 @@ python demo/check.py
 python -m unittest server.test_starter -v
 cd mobile
 npm run typecheck
+npm test
 ```
 
 ## Share the repo

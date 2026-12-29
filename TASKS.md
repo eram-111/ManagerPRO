@@ -1,6 +1,6 @@
 # Pick a task
 
-This is the work breakdown. Live ownership and progress belong in [handoffs](handoffs/), one file per task. Read [AGENTS.md](AGENTS.md) before claiming work. **S0 is done.** Everything below is planned. A dependency indicates when to integrate. Start independently against the [contract examples](shared/README.md).
+This is the work breakdown. Live ownership and progress belong in [handoffs](handoffs/), one file per task. Read [AGENTS.md](AGENTS.md) before claiming work. **S0 is done.** [D3–D6](PLAN.md#approved-decisions) are approved. The [starter update](handoffs/D3-D6.md) covers Home filters and a read-only Inbox. The remaining tickets below cover the full workflows. A dependency indicates when to integrate. Start independently against the [contract examples](shared/README.md).
 
 ## First two people
 
@@ -20,10 +20,10 @@ All paths below are relative to the repo root. Each owner also owns the matching
 | --- | --- | --- | --- |
 | M1 | `mobile/Inspection.tsx`, `mobile/Apartment.tsx`, `mobile/drafts.ts` | S0 | A move-out launches from a unit. Room progress survives restart. Back, resume and confirmed Skip AI work. Show current step and pending work. |
 | M2 | `mobile/Capture.tsx`, `mobile/media.ts` | M1, B4 | Capture or attach a dated item photo, preview, retake and retry. Support both inspection dates. Permission denial leaves manual entry usable. |
-| M3 | `mobile/Review.tsx` | M1, B2, B3 | Render every item by room. Edit scores, notes and labels. Not inspected saves a draft and prompts for a rating before advancing. A correction survives reload. |
+| M3 | `mobile/Review.tsx` | M1, B2, B3 | Render every item by room. Edit scores, notes and labels. Not inspected saves a draft and prompts for a rating before advancing. A correction survives reload. D5 adds an online **Suggest labels from notes** button even after Skip AI. Only tapping it makes a request. |
 | B1 | `server/inspections.py`, `server/schema.sql` | S0 | Durable drafts and revisioned observations are separate from demo seed data. A retry does not double-write. Validate the gate on the server. |
 | B2 | `server/compare.py` | S0 | Join on stable item IDs, handle reordered rows and new items. Return all four outcomes, preserve equal-score notes and pass the workbook checks. |
-| B3 | `server/suggestions.py` | B2 | Call a real model on the server. Validate labels and evidence, return reasons or abstain. Test bad IDs, uncertainty, stale output and provider failure. Never overwrite a correction. |
+| B3 | `server/suggestions.py` | B2 | Call a real model on the server. D5 supports labeling declines using notes and confirmed ratings without media. Validate evidence, return reasons or abstain. Test bad IDs, uncertainty, stale output and provider failure. Never overwrite a correction. |
 | B4 | `server/media.py` | B1 | Upload private photos and voice, verify bytes, link to the right item and date, deduplicate a retry and retrieve the evidence. |
 | R1 | `server/report.py`, `server/report.html` | B1, B2, B4 | Export a portable reviewed comparison. Show all outcomes, final decisions, missing evidence and at least three photo pairs. Validate offline with no server running. |
 | Q1 | `demo/cases.md`, `demo/photos/` | S0 | Prepare anonymized photo pairs with sources, expected comparisons, ambiguous and negative cases. Never prefill move-out ratings or AI decisions. |
@@ -33,16 +33,28 @@ All paths below are relative to the repo root. Each owner also owns the matching
 
 ## Full product
 
+**P1–P9 are nine product tasks** that extend the judging workflow. The numbers identify tasks. Use the dependency column to decide when each can integrate.
+
+Here is one possible order once the judging workflow is working. Tasks in the same row can run in parallel. You can start a task earlier when its own dependencies are ready.
+
+| Group | Parallel tasks |
+| --- | --- |
+| A | P1 Repairs, P2 Contractor directory, P5 Room AI, P6 Offline sync, P8 Excel |
+| B | P3 Contractor email |
+| C | P4 Replies and estimates |
+| D | P7 Live Home and Inbox |
+| E | P9 Device verification |
+
 | ID | Owner's files | Integrate after | Done when |
 | --- | --- | --- | --- |
 | P1 | `mobile/Repairs.tsx`, `server/orders.py` | M3, B1 | Room and item selection synchronize. Replacing manual choices asks first. Zero items finishes, otherwise a single pending order is created. |
 | P2 | `mobile/Contractors.tsx`, `server/contractors.py` | S0 | Add, edit, search and delete contractors. Pick a contractor, add with +, skip or open only the dialer. History remains intact. |
 | P3 | `mobile/Email.tsx`, `server/mail.py` | P1, P2, B4 | Missing-photo loop, editable AI or manual draft, cost request, attachment preview, confirmed send and retry reconciliation. Test with a fake transport. |
-| P4 | `mobile/Thread.tsx`, `server/replies.py` | P3 | Ingest one copy of a reply, notify once and show in-app. Review extracted costs and edit manually. Leave ambiguous totals unallocated. |
+| P4 | `mobile/Thread.tsx`, `server/replies.py` | P3 | D3 stores one copy of each reply, notifies once and links the Inbox entry to its thread. Review extracted costs and edit manually. Leave ambiguous totals unallocated. |
 | P5 | `mobile/Voice.tsx`, `server/room_ai.py` | M2, B3, B4 | Photo, voice and combined evidence produce grounded ratings, repair suggestions and targeted retakes. Manual and offline paths work without AI. |
 | P6 | `mobile/storage.ts`, `mobile/sync.ts`, `server/sync.py` | B1, B4 | Durable local copies, outgoing queue, changed records, deletions and media synchronize after airplane mode and app restart. Lost acknowledgements are safe. |
-| P7 | `mobile/Work.tsx`, `mobile/Alerts.tsx`, `server/tasks.py` | P1, P4, P6 | Live queue, history, to-dos, move reminders and reply alerts update after edits, rescheduling and sync. |
-| P8 | `server/workbooks.py`, `server/jobs.py` | B1 | Validated import preview, safe repeat import and distinct event or monthly Excel files. Invalid rows are actionable. |
-| P9 | `demo/device-tests.md` | P1–P8 | Verify all [acceptance walkthroughs](PLAN.md) on iOS and Android. Record results and remaining defects. |
+| P7 | `mobile/work.ts`, `mobile/Inbox.tsx`, `server/tasks.py` | P1, P4, P6 | D3 and D4 connect live tasks, history, to-dos, unread replies and work updates to the existing queue and Inbox. Preserve multi-select filters and one card per apartment. Schedule both building-local move reminders and cancel stale ones. Test edits and offline sync. |
+| P8 | `server/workbooks.py`, `server/jobs.py` | B1 | Preview imports with row-level feedback and prevent duplicates. D6 produces both an XLSX file per completed inspection and a monthly roll-up. Verify retries, month boundaries and no export on draft save. |
+| P9 | `demo/device-tests.md` | P1–P8 | Verify all [acceptance walkthroughs](PLAN.md#acceptance-walkthroughs), including D3–D6, on iOS and Android. Record results and remaining defects. |
 
 Shared files have a single writer. I1 owns mobile dependencies and navigation. I2 owns API registration and contract edits. Others hand off the required integration in their own task file. When someone else has claimed a task, choose another or agree on a new, disjoint ticket.

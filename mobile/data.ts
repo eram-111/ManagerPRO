@@ -5,7 +5,7 @@ import snapshot from '../shared/portfolio.json';
 export type Task = {
   taskId: string;
   kind: string;
-  due: string;
+  due: string | null;
   priority: string;
   description: string;
   status: string;
@@ -49,19 +49,6 @@ export async function read<T>(path: string): Promise<T> {
   } finally {
     clearTimeout(timer);
   }
-}
-
-// Sort the most urgent task first within each apartment and show the apartment once.
-export function workQueue(units: Unit[], filter: string) {
-  const compare = (a: Task, b: Task) =>
-    Number(b.priority === 'Urgent') - Number(a.priority === 'Urgent') ||
-    a.due.localeCompare(b.due);
-  return units.flatMap(unit => {
-    const tasks = unit.tasks.filter(task =>
-      filter === 'All' || task.kind === filter || task.priority === filter ||
-      (filter === 'Moves' && ['Move-in', 'Move-out'].includes(task.kind)));
-    return tasks.length ? [{ unit, task: tasks.sort(compare)[0] }] : [];
-  }).sort((a, b) => compare(a.task, b.task) || a.unit.building.localeCompare(b.unit.building));
 }
 
 export function shortDate(iso: string) {

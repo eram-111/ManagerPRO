@@ -39,7 +39,7 @@ export default function Apartment({ unit, back }: { unit: Unit; back: () => void
         <Text style={ui.body}>Move-out   {unit.moveOutDate ?? 'Unscheduled'}</Text>
       </View>
       {unit.tasks.map(task => <View key={task.taskId} style={ui.card}>
-        <Text style={ui.kicker}>{task.kind.toUpperCase()} · {task.due}</Text>
+        <Text style={ui.kicker}>{task.kind.toUpperCase()} · {task.due ?? 'No due date'}</Text>
         <Text style={ui.heading}>{task.description}</Text>
         <Text style={ui.caption}>{task.status}</Text>
         {task.quote && <Text style={ui.body}>{task.quote.reply}</Text>}
