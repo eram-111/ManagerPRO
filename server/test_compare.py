@@ -413,6 +413,11 @@ class CompareEngineTests(unittest.TestCase):
         self.assertFalse(from_param["rows"][0]["selectedForRepair"])
         self.assertTrue(from_param["rows"][1]["selectedForRepair"])
 
+        cleared = compare_inspections(baseline, observations, selected_for_repair=[])
+        self.assertEqual(cleared["summary"]["selectedForRepairItemIds"], [])
+        self.assertFalse(cleared["rows"][0]["selectedForRepair"])
+        self.assertFalse(cleared["rows"][1]["selectedForRepair"])
+
     def test_all_labels_allowed_only_on_worse(self):
         for label in LABELS:
             self.assertEqual(validate_label(label, change="worse"), label)
@@ -497,14 +502,23 @@ class CompareEngineTests(unittest.TestCase):
             with self.assertRaises(ComparisonError):
                 compare_inspections([dup_item], [bad_obs])
 
-        # Media ID validation: reject paths, relative paths, URLs, padded IDs, bare strings, blanks.
+        # Media ID validation: reject paths, relative paths, URLs, dot segments, control chars, padded IDs, bare strings, blanks.
         for bad_media in (
             "photo-1",
             ["file:///tmp/a.jpg"],
             ["https://example.invalid/a.jpg"],
+            ["ftp://example.invalid/a.jpg"],
+            ["data:image/png;base64,abc"],
+            ["blob:abc"],
+            ["javascript:void(0)"],
             ["/abs/a.jpg"],
             ["photos/a.jpg"],
             ["a\\b"],
+            ["."],
+            [".."],
+            ["photo\n1"],
+            ["photo\t1"],
+            ["photo\x001"],
             [" photo-1"],
             ["photo-1 "],
             [" "],
@@ -536,8 +550,16 @@ class CompareEngineTests(unittest.TestCase):
         ]
         suggestions = [
             {"itemId": "1", "value": "damage", "reason": "No revision attached", "evidenceIds": []},
-            {"itemId": "2", "value": "damage", "reason": "Note changed", "evidenceIds": [], "revision": 3, "stale": True},
-            {"itemId": "3", "value": "damage", "reason": "Pre-flagged stale", "evidenceIds": [], "revision": 3, "stale": True},
+            {"itemId": "2", "value": "damage", "reason": "", "evidenceIds": [], "revision": 3, "stale": True},
+            {
+                "itemId": "3",
+                "value": "damage",
+                "reason": "Pre-flagged stale",
+                "evidenceIds": [],
+                "revision": 3,
+                "stale": True,
+                "staleReasons": ["evidence_changed"],
+            },
         ]
         result = compare_inspections(baseline, observations, suggestions=suggestions, current_revision=3)
         by_id = {row["itemId"]: row for row in result["rows"]}
@@ -547,8 +569,30 @@ class CompareEngineTests(unittest.TestCase):
         self.assertTrue(by_id["2"]["suggestion"]["stale"])
         self.assertEqual(by_id["2"]["suggestion"]["staleReasons"], ["marked_stale"])
         self.assertTrue(by_id["3"]["suggestion"]["stale"])
-        self.assertEqual(by_id["3"]["suggestion"]["staleReasons"], ["marked_stale", "not_worse"])
+        self.assertEqual(by_id["3"]["suggestion"]["staleReasons"], ["evidence_changed", "not_worse"])
         self.assertEqual(result["summary"]["staleSuggestionItemIds"], ["1", "2", "3"])
+
+        # Sparse mapping with None means no suggestion for known item; unknown ID still rejected.
+        sparse = compare_inspections(
+            [baseline[0]],
+            [observations[0]],
+            suggestions={"1": None},
+            current_revision=3,
+        )
+        self.assertIsNone(sparse["rows"][0]["suggestion"])
+        with self.assertRaises(ComparisonError):
+            compare_inspections([baseline[0]], [observations[0]], suggestions={"99": None})
+
+        # Non-stale label suggestion requires a non-empty reason.
+        for bad_reason in ("", "   "):
+            with self.assertRaises(ComparisonError) as ctx:
+                compare_inspections(
+                    [baseline[0]],
+                    [observations[0]],
+                    suggestions=[{"itemId": "1", "value": "maintenance", "reason": bad_reason, "revision": 3}],
+                    current_revision=3,
+                )
+            self.assertEqual(ctx.exception.field, "suggestion.reason")
 
         with self.assertRaises(ComparisonError):
             compare_inspections(

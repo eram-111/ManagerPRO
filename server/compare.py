@@ -17,7 +17,7 @@ CHANGES = ("worse", "better", "same", "uncomparable")
 LABELS = ("normal_wear", "damage", "maintenance")
 STATES = ("pending", "rated", "not_inspected")
 
-_PATH_OR_URL_PREFIXES = ("file://", "http://", "https://", "content://", "data:")
+_PATH_OR_URL_PREFIXES = ("file://", "http://", "https://", "content://", "data:", "blob:", "javascript:")
 
 
 class ComparisonError(ValueError):
@@ -71,8 +71,14 @@ def _normalize_media_ids(value: Any, *, item_id: str | None = None, field: str =
                 item_id=item_id,
                 field=field,
             )
+        if entry in (".", "..") or any(ord(ch) < 32 or ord(ch) == 127 for ch in entry):
+            raise ComparisonError(
+                f"{field} entries must be opaque media IDs without control characters or dot segments",
+                item_id=item_id,
+                field=field,
+            )
         lowered = entry.lower()
-        if lowered.startswith(_PATH_OR_URL_PREFIXES) or "/" in entry or "\\" in entry:
+        if lowered.startswith(_PATH_OR_URL_PREFIXES) or "://" in entry or "/" in entry or "\\" in entry:
             raise ComparisonError(
                 f"{field} must contain opaque media IDs, not file paths or URLs",
                 item_id=item_id,
@@ -235,7 +241,13 @@ def _normalize_suggestion(
         if not isinstance(raw.get("stale"), bool):
             raise ComparisonError("suggestion.stale must be a boolean", item_id=item_id, field="suggestion.stale")
         if raw["stale"]:
-            stale_reasons.append("marked_stale")
+            raw_reasons = raw.get("staleReasons")
+            if isinstance(raw_reasons, list) and raw_reasons and all(
+                isinstance(r, str) and r.strip() for r in raw_reasons
+            ):
+                stale_reasons.extend(dict.fromkeys(raw_reasons))
+            else:
+                stale_reasons.append("marked_stale")
     if current_revision is not None:
         if revision is None:
             stale_reasons.append("revision_missing")
@@ -256,8 +268,7 @@ def _normalize_suggestion(
             field="suggestion.afterRating",
         )
         if expected_after != after_rating:
-            if "rating_changed" not in stale_reasons:
-                stale_reasons.append("rating_changed")
+            stale_reasons.append("rating_changed")
 
     if change != "worse":
         if not stale_reasons:
@@ -269,6 +280,15 @@ def _normalize_suggestion(
                 )
         else:
             stale_reasons.append("not_worse")
+
+    stale_reasons = list(dict.fromkeys(stale_reasons))
+
+    if value is not None and not stale_reasons and not reason.strip():
+        raise ComparisonError(
+            "label suggestion requires a non-empty reason",
+            item_id=item_id,
+            field="suggestion.reason",
+        )
 
     normalized = copy.deepcopy(dict(raw))
     normalized["itemId"] = item_id
@@ -300,16 +320,19 @@ def _index_records(records: Sequence[Mapping[str, Any]], *, label: str) -> dict[
 
 
 def _index_suggestions(
-    suggestions: Mapping[str, Mapping[str, Any]] | Sequence[Mapping[str, Any]] | None,
-) -> dict[str, Mapping[str, Any]]:
+    suggestions: Mapping[str, Mapping[str, Any] | None] | Sequence[Mapping[str, Any]] | None,
+) -> dict[str, Mapping[str, Any] | None]:
     if suggestions is None:
         return {}
     if isinstance(suggestions, Mapping):
-        indexed: dict[str, Mapping[str, Any]] = {}
+        indexed: dict[str, Mapping[str, Any] | None] = {}
         for key, entry in suggestions.items():
             item_id = _normalize_item_id(key, field="suggestions")
+            if entry is None:
+                indexed[item_id] = None
+                continue
             if not isinstance(entry, Mapping):
-                raise ComparisonError("suggestion must be a mapping", item_id=item_id, field="suggestions")
+                raise ComparisonError("suggestion must be a mapping or null", item_id=item_id, field="suggestions")
             if "itemId" in entry and _normalize_item_id(entry.get("itemId"), field="suggestions.itemId") != item_id:
                 raise ComparisonError(
                     "suggestion key does not match suggestion itemId",
@@ -449,7 +472,7 @@ def compare_inspections(
     baseline_items: Sequence[Mapping[str, Any]],
     observations: Sequence[Mapping[str, Any]],
     *,
-    suggestions: Mapping[str, Mapping[str, Any]] | Sequence[Mapping[str, Any]] | None = None,
+    suggestions: Mapping[str, Mapping[str, Any] | None] | Sequence[Mapping[str, Any]] | None = None,
     selected_for_repair: Iterable[str] | None = None,
     current_revision: int | None = None,
 ) -> dict[str, Any]:
@@ -458,6 +481,8 @@ def compare_inspections(
     Rows are returned in baseline order, followed by any new items present only
     in ``observations``. Missing observations remain ``pending`` and evaluate to
     ``uncomparable``. Suggested labels are never substituted into ``finalLabel``.
+    When ``selected_for_repair`` is passed (including an empty collection), it
+    overrides per-observation ``selectedForRepair`` flags.
     """
     revision = _normalize_revision(current_revision, field="revision")
     baseline_by_id = _index_records(baseline_items, label="baseline")
