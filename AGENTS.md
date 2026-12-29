@@ -2,6 +2,13 @@
 
 Read README.md, the relevant portion of PLAN.md and the shared contract. Respect the owners' confirmed choices. Keep suggestions marked pending until accepted. Match the brief's anonymous, fictional-data rules. No real records, provider keys, generated secrets, local databases or open-source licence. Do not publish, send mail or contact contractors on the team's behalf.
 
+## Check privacy before the first commit, including task claims
+
+- On every PC and in every clone, run `python3 demo/check_identity.py` before each commit and again before pushing. This checks both the effective Git author and committer and the history of HEAD, including merged branches. Check the actual branch you intend to push.
+- If it fails, continue local development but pause commits or pushes that would expose personal information. Use the contributor's own GitHub handle and exact GitHub noreply email for both fields. Do not guess an address, copy another teammate's account, change global settings or paste a personal address into logs or handoffs. See [setup](README.md#commit-privacy).
+- If an existing commit fails, tell the owner its short ID and affected field privately. Changing local config only fixes future commits. Coordinate any history rewrite with the owner. After a repair, fetch the new branch and avoid merging the old history back into it.
+- Before publication, fetch all shared branches and tags, then run `python3 demo/check_identity.py --all`. Also review commit messages, trailers, files, metadata, reports, screenshots, video and submission notes for real names, school and employer details. Keep the results in handoffs to pass/fail and counts.
+
 ## Claim one task on a shared remote
 
 Use a separate clone or worktree per agent. Preserve the contributor's Git identity. Never substitute a shared author or placeholder email. For privacy, use the contributor's own GitHub handle and GitHub-provided noreply address as described in README.md. Use a role or alias in handoffs. Only run remote operations when authorized.
