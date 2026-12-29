@@ -44,6 +44,11 @@ class InspectionTests(unittest.TestCase):
         payload = {**self.request, **changes}
         return save_draft(self.db, payload["inspectionId"], payload, source=self.source)
 
+    def assert_invalid_save(self, **changes):
+        with self.assertRaises(DraftError) as error:
+            self.save(**changes)
+        self.assertEqual(error.exception.status, 422)
+
     def test_partial_save_reopen_edit_and_replay_original_receipt(self):
         first = self.save()
         self.assertEqual(first["revision"], 1)
@@ -91,8 +96,9 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(stale.exception.status, 409)
 
     def test_no_bypass_on_creation_or_after_a_rating_is_cleared(self):
-        with self.assertRaises(DraftError):
-            self.save(step="repairs", checklist=[{"itemId": "7"}])
+        with self.assertRaises(DraftError) as error:
+            self.save(step="repairs")
+        self.assertEqual(error.exception.unresolved_item_ids, ["8"])
         self.assertEqual(self.db.execute("SELECT count(*) FROM inspections").fetchone()[0], 0)
         self.save(step="repairs", observations=[rated("7"), rated("8")])
         with self.assertRaises(DraftError):
@@ -124,6 +130,52 @@ class InspectionTests(unittest.TestCase):
             get_draft(self.db, "walk-demo")
         self.assertEqual(error.exception.status, 404)
         self.assertEqual(self.save()["revision"], 1)
+
+    def test_unknown_request_fields_rejected_even_on_partial_saves(self):
+        for extra in ({"checklist": [{"itemId": "7"}]}, {"observatons": []}, {"extra": None}):
+            with self.subTest(extra=extra):
+                self.assert_invalid_save(**extra)
+        self.assertEqual(self.save()["revision"], 1)
+
+    def test_nonfinite_numbers_rejected_before_receipt_lookup(self):
+        first = self.save()
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value):
+                self.assert_invalid_save(observations=[rated("7", value)])
+        self.assertEqual(get_draft(self.db, "walk-demo"), first)
+
+    def test_media_ids_checked_on_baseline_and_edits(self):
+        invalid = [
+            "data:abc", "BLOB:123", "JavaScript:example", ".", "..", "folder/photo",
+            "folder\\photo", "file://img", "http://img", "https://img", "content://img",
+            "a b", "a\tb", "a\nb", "a\u00a0b", "a\x00b", "a\x1fb", "a\x7fb",
+        ]
+        item = self.source["items"][0]
+        cases = [["ok", value] for value in invalid]
+        cases.append(["same", "same"])
+        for media in cases:
+            with self.subTest(media=media, side="before"):
+                item["mediaIds"] = media
+                self.assert_invalid_save()
+            del item["mediaIds"]
+            with self.subTest(media=media, side="after"):
+                self.assert_invalid_save(observations=[rated("7", mediaIds=media)])
+        item["mediaIds"] = ["old.1"]
+        saved = self.save(observations=[rated("7", mediaIds=["photo-1", "voice_2"])])
+        self.assertEqual(saved["checklist"][0]["mediaIds"], ["old.1"])
+        self.assertEqual(saved["observations"][0]["mediaIds"], ["photo-1", "voice_2"])
+
+    def test_checklist_metadata_validated_before_freezing(self):
+        item = self.source["items"][0]
+        for field, value in (("room", 123), ("name", []), ("ageAtMoveIn", False), ("note", {})):
+            with self.subTest(field=field):
+                item[field] = value
+                self.assert_invalid_save()
+            item[field] = None
+        saved = self.save()
+        self.assertEqual(saved["checklist"][0]["note"], "")
+        self.assertIsNone(saved["checklist"][0]["room"])
+        self.assertEqual(get_draft(self.db, "walk-demo"), saved)
 
     def test_invalid_request_or_mismatched_source(self):
         for fields in ({"operationId": " "}, {"inspectionId": None}, {"revision": True},

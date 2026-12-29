@@ -11,6 +11,7 @@ import sqlite3
 SCHEMA = Path(__file__).with_name("schema.sql")
 LABELS = ("normal_wear", "damage", "maintenance")
 IDENTITY = ("unitId", "tenancyId", "kind", "baselineId")
+REQUEST_FIELDS = {*IDENTITY, "operationId", "inspectionId", "revision", "step", "observations"}
 FIELDS = {"itemId", "state", "rating", "note", "mediaIds", "finalLabel", "observationDate"}
 
 
@@ -57,6 +58,8 @@ def _valid_rating(value):
 def _validate_request(inspection_id, payload):
     if not isinstance(payload, dict) or payload.get("inspectionId") != inspection_id:
         raise DraftError("Expected an inspection matching the route")
+    if payload.keys() - REQUEST_FIELDS:
+        raise DraftError("Unknown inspection request field")
     for key in ("operationId", "inspectionId", "unitId", "tenancyId"):
         if not _valid_id(payload.get(key)):
             raise DraftError(f"Invalid {key}")
@@ -94,6 +97,9 @@ def _new_checklist(payload, source):
         if not _valid_id(key) or key in seen:
             raise DraftError("Expected unique checklist item IDs")
         seen.add(key)
+        for field in ("room", "name", "ageAtMoveIn", "note"):
+            if item.get(field) is not None and not isinstance(item[field], str):
+                raise DraftError(f"Expected checklist {field} to be text or null")
         # Exclude synthetic move-outs and any unrelated unit data.
         entry = {k: item[k] for k in ("itemId", "room", "name", "ageAtMoveIn") if k in item}
         if payload["kind"] == "move_out":
@@ -102,7 +108,7 @@ def _new_checklist(payload, source):
                 raise DraftError("Invalid historical rating")
             media = item.get("mediaIds", [])
             _validate_media(media)
-            entry.update(rating=rating, note=item.get("note", ""), mediaIds=media)
+            entry.update(rating=rating, note=item.get("note") or "", mediaIds=media)
         checklist.append(entry)
     return checklist
 
@@ -113,10 +119,17 @@ def _pending(key):
 
 
 def _validate_media(media):
-    if not isinstance(media, list) or not all(_valid_id(key) for key in media):
+    if not isinstance(media, list):
         raise DraftError("Expected an array of media IDs")
-    if any("/" in key or "\\" in key for key in media):
-        raise DraftError("Expected media IDs instead of paths or URLs")
+    # Match the comparison reader for both historical and current evidence.
+    for key in media:
+        if not isinstance(key, str) or not key:
+            raise DraftError("Expected nonempty media IDs")
+        if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in key):
+            raise DraftError("Media IDs cannot contain whitespace or control characters")
+        if (key in (".", "..") or "/" in key or "\\" in key
+                or key.lower().startswith(("data:", "blob:", "javascript:"))):
+            raise DraftError("Expected media IDs instead of paths or URLs")
     if len(set(media)) != len(media):
         raise DraftError("Duplicate media ID")
 
@@ -231,7 +244,11 @@ def save_draft(db: sqlite3.Connection, inspection_id, payload, *, source=None):
     ordered items in source. Later saves always use the original checklist.
     """
     _validate_request(inspection_id, payload)
-    digest = sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).digest()
+    try:
+        request_json = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    except (ValueError, TypeError):
+        raise DraftError("Expected a valid JSON inspection request with finite numbers") from None
+    digest = sha256(request_json.encode()).digest()
     with _write_transaction(db):
         receipt = db.execute("""
             SELECT request_hash, revision FROM inspection_revisions WHERE operation_id = ?
