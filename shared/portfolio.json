@@ -1,0 +1,4491 @@
+{
+  "version": 1,
+  "asOf": "2026-12-29",
+  "units": [
+    {
+      "unitId": "maple-210",
+      "unit": "210",
+      "building": "Maple Court",
+      "moveInDate": "2024-09-01",
+      "moveOutDate": "2026-12-15",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "sample-out",
+          "kind": "Move-out",
+          "due": "2026-12-15",
+          "priority": "Normal",
+          "description": "Move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-101",
+      "building": "Alder Place",
+      "unit": "101",
+      "moveInDate": "2026-12-29",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0001",
+          "kind": "Move-in",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        },
+        {
+          "taskId": "T0002",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-102",
+      "building": "Alder Place",
+      "unit": "102",
+      "moveInDate": "2027-01-03",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0003",
+          "kind": "Move-in",
+          "due": "2027-01-03",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-103",
+      "building": "Alder Place",
+      "unit": "103",
+      "moveInDate": "2025-03-29",
+      "moveOutDate": "2027-01-07",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0004",
+          "kind": "Move-out",
+          "due": "2027-01-07",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-104",
+      "building": "Alder Place",
+      "unit": "104",
+      "moveInDate": "2022-12-05",
+      "moveOutDate": "2026-12-23",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0005",
+          "kind": "Move-out",
+          "due": "2026-12-23",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-105",
+      "building": "Alder Place",
+      "unit": "105",
+      "moveInDate": "2022-02-22",
+      "moveOutDate": "2026-11-29",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0006",
+          "kind": "Repair",
+          "due": "2026-12-30",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b1-106",
+      "building": "Alder Place",
+      "unit": "106",
+      "moveInDate": "2023-09-07",
+      "moveOutDate": "2026-12-22",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0007",
+          "kind": "Repair",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Water remains after drain cycle",
+          "status": "Pending contractor contact",
+          "itemId": "12"
+        }
+      ]
+    },
+    {
+      "unitId": "b1-201",
+      "building": "Alder Place",
+      "unit": "201",
+      "moveInDate": "2022-11-27",
+      "moveOutDate": "2026-12-16",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0008",
+          "kind": "Repair",
+          "due": "2026-12-31",
+          "priority": "Normal",
+          "description": "Fan rattles when running",
+          "status": "Estimate received",
+          "itemId": "18",
+          "quote": {
+            "contractorId": "C12",
+            "itemId": "18",
+            "cents": 92500,
+            "reply": "Estimated CAD $925 for item 18."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b1-202",
+      "building": "Alder Place",
+      "unit": "202",
+      "moveInDate": "2022-06-06",
+      "moveOutDate": "2026-11-20",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b1-203",
+      "building": "Alder Place",
+      "unit": "203",
+      "moveInDate": "2023-03-25",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0009",
+          "kind": "To-do",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-204",
+      "building": "Alder Place",
+      "unit": "204",
+      "moveInDate": "2023-10-23",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b1-205",
+      "building": "Alder Place",
+      "unit": "205",
+      "moveInDate": "2027-01-19",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0010",
+          "kind": "Move-in",
+          "due": "2027-01-19",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-206",
+      "building": "Alder Place",
+      "unit": "206",
+      "moveInDate": "2027-01-20",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0011",
+          "kind": "Move-in",
+          "due": "2027-01-20",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-301",
+      "building": "Alder Place",
+      "unit": "301",
+      "moveInDate": "2022-08-04",
+      "moveOutDate": "2027-01-03",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0012",
+          "kind": "Move-out",
+          "due": "2027-01-03",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-302",
+      "building": "Alder Place",
+      "unit": "302",
+      "moveInDate": "2023-09-27",
+      "moveOutDate": "2027-01-17",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0013",
+          "kind": "Move-out",
+          "due": "2027-01-17",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-303",
+      "building": "Alder Place",
+      "unit": "303",
+      "moveInDate": "2025-01-03",
+      "moveOutDate": "2026-12-10",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0014",
+          "kind": "Repair",
+          "due": "2026-12-26",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b1-304",
+      "building": "Alder Place",
+      "unit": "304",
+      "moveInDate": "2024-09-10",
+      "moveOutDate": "2026-12-08",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0015",
+          "kind": "Repair",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Fan rattles when running",
+          "status": "Pending contractor contact",
+          "itemId": "18"
+        }
+      ]
+    },
+    {
+      "unitId": "b1-305",
+      "building": "Alder Place",
+      "unit": "305",
+      "moveInDate": "2024-07-13",
+      "moveOutDate": "2026-12-01",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0016",
+          "kind": "Repair",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Fan rattles when running",
+          "status": "Estimate received",
+          "itemId": "18",
+          "quote": {
+            "contractorId": "C06",
+            "itemId": "18",
+            "cents": 17300,
+            "reply": "Estimated CAD $173 for item 18."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b1-306",
+      "building": "Alder Place",
+      "unit": "306",
+      "moveInDate": "2022-04-27",
+      "moveOutDate": "2026-12-11",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b1-401",
+      "building": "Alder Place",
+      "unit": "401",
+      "moveInDate": "2023-03-27",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0017",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-402",
+      "building": "Alder Place",
+      "unit": "402",
+      "moveInDate": "2022-07-11",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b1-403",
+      "building": "Alder Place",
+      "unit": "403",
+      "moveInDate": "2027-01-15",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0018",
+          "kind": "Move-in",
+          "due": "2027-01-15",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-404",
+      "building": "Alder Place",
+      "unit": "404",
+      "moveInDate": "2027-01-11",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0019",
+          "kind": "Move-in",
+          "due": "2027-01-11",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-405",
+      "building": "Alder Place",
+      "unit": "405",
+      "moveInDate": "2023-07-04",
+      "moveOutDate": "2027-01-01",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0020",
+          "kind": "Move-out",
+          "due": "2027-01-01",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-406",
+      "building": "Alder Place",
+      "unit": "406",
+      "moveInDate": "2023-07-20",
+      "moveOutDate": "2027-01-04",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0021",
+          "kind": "Move-out",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-501",
+      "building": "Alder Place",
+      "unit": "501",
+      "moveInDate": "2022-09-04",
+      "moveOutDate": "2026-11-23",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0022",
+          "kind": "Repair",
+          "due": "2026-12-27",
+          "priority": "Urgent",
+          "description": "Railing moves under light pressure",
+          "status": "Pending contractor contact",
+          "itemId": "25"
+        }
+      ]
+    },
+    {
+      "unitId": "b1-502",
+      "building": "Alder Place",
+      "unit": "502",
+      "moveInDate": "2025-05-01",
+      "moveOutDate": "2026-11-27",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0023",
+          "kind": "Repair",
+          "due": "2026-12-25",
+          "priority": "Normal",
+          "description": "Water remains after drain cycle",
+          "status": "Pending contractor contact",
+          "itemId": "12"
+        }
+      ]
+    },
+    {
+      "unitId": "b1-503",
+      "building": "Alder Place",
+      "unit": "503",
+      "moveInDate": "2024-05-13",
+      "moveOutDate": "2026-11-28",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0024",
+          "kind": "Repair",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Water remains after drain cycle",
+          "status": "Estimate received",
+          "itemId": "12",
+          "quote": {
+            "contractorId": "C15",
+            "itemId": "12",
+            "cents": 54400,
+            "reply": "Estimated CAD $544 for item 12."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b1-504",
+      "building": "Alder Place",
+      "unit": "504",
+      "moveInDate": "2024-09-25",
+      "moveOutDate": "2026-11-25",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b1-505",
+      "building": "Alder Place",
+      "unit": "505",
+      "moveInDate": "2024-12-29",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0025",
+          "kind": "To-do",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b1-506",
+      "building": "Alder Place",
+      "unit": "506",
+      "moveInDate": "2022-03-21",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b2-101",
+      "building": "Marigold Lofts",
+      "unit": "101",
+      "moveInDate": "2027-01-04",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0026",
+          "kind": "Move-in",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        },
+        {
+          "taskId": "T0027",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-102",
+      "building": "Marigold Lofts",
+      "unit": "102",
+      "moveInDate": "2027-01-11",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0028",
+          "kind": "Move-in",
+          "due": "2027-01-11",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-103",
+      "building": "Marigold Lofts",
+      "unit": "103",
+      "moveInDate": "2022-04-05",
+      "moveOutDate": "2026-12-24",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0029",
+          "kind": "Move-out",
+          "due": "2026-12-24",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-104",
+      "building": "Marigold Lofts",
+      "unit": "104",
+      "moveInDate": "2025-04-11",
+      "moveOutDate": "2027-01-04",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0030",
+          "kind": "Move-out",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-105",
+      "building": "Marigold Lofts",
+      "unit": "105",
+      "moveInDate": "2022-07-04",
+      "moveOutDate": "2026-12-25",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0031",
+          "kind": "Repair",
+          "due": "2026-12-30",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b2-106",
+      "building": "Marigold Lofts",
+      "unit": "106",
+      "moveInDate": "2022-06-25",
+      "moveOutDate": "2026-12-25",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0032",
+          "kind": "Repair",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Fan rattles when running",
+          "status": "Pending contractor contact",
+          "itemId": "18"
+        }
+      ]
+    },
+    {
+      "unitId": "b2-201",
+      "building": "Marigold Lofts",
+      "unit": "201",
+      "moveInDate": "2023-08-28",
+      "moveOutDate": "2026-12-20",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0033",
+          "kind": "Repair",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Latch sticks",
+          "status": "Estimate received",
+          "itemId": "20",
+          "quote": {
+            "contractorId": "C22",
+            "itemId": "20",
+            "cents": 39400,
+            "reply": "Estimated CAD $394 for item 20."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b2-202",
+      "building": "Marigold Lofts",
+      "unit": "202",
+      "moveInDate": "2024-10-02",
+      "moveOutDate": "2026-12-03",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b2-203",
+      "building": "Marigold Lofts",
+      "unit": "203",
+      "moveInDate": "2022-09-29",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0034",
+          "kind": "To-do",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-204",
+      "building": "Marigold Lofts",
+      "unit": "204",
+      "moveInDate": "2022-09-26",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b2-205",
+      "building": "Marigold Lofts",
+      "unit": "205",
+      "moveInDate": "2027-01-01",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0035",
+          "kind": "Move-in",
+          "due": "2027-01-01",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-206",
+      "building": "Marigold Lofts",
+      "unit": "206",
+      "moveInDate": "2027-01-21",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0036",
+          "kind": "Move-in",
+          "due": "2027-01-21",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-301",
+      "building": "Marigold Lofts",
+      "unit": "301",
+      "moveInDate": "2024-11-15",
+      "moveOutDate": "2027-01-10",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0037",
+          "kind": "Move-out",
+          "due": "2027-01-10",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-302",
+      "building": "Marigold Lofts",
+      "unit": "302",
+      "moveInDate": "2022-11-28",
+      "moveOutDate": "2027-01-05",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0038",
+          "kind": "Move-out",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-303",
+      "building": "Marigold Lofts",
+      "unit": "303",
+      "moveInDate": "2022-02-19",
+      "moveOutDate": "2026-11-28",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0039",
+          "kind": "Repair",
+          "due": "2026-12-30",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b2-304",
+      "building": "Marigold Lofts",
+      "unit": "304",
+      "moveInDate": "2023-07-28",
+      "moveOutDate": "2026-12-18",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0040",
+          "kind": "Repair",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Fan rattles when running",
+          "status": "Pending contractor contact",
+          "itemId": "18"
+        }
+      ]
+    },
+    {
+      "unitId": "b2-305",
+      "building": "Marigold Lofts",
+      "unit": "305",
+      "moveInDate": "2023-03-09",
+      "moveOutDate": "2026-12-16",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0041",
+          "kind": "Repair",
+          "due": "2027-01-01",
+          "priority": "Normal",
+          "description": "Drip from the spout",
+          "status": "Estimate received",
+          "itemId": "11",
+          "quote": {
+            "contractorId": "C13",
+            "itemId": "11",
+            "cents": 25700,
+            "reply": "Estimated CAD $257 for item 11."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b2-306",
+      "building": "Marigold Lofts",
+      "unit": "306",
+      "moveInDate": "2023-07-29",
+      "moveOutDate": "2026-12-25",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b2-401",
+      "building": "Marigold Lofts",
+      "unit": "401",
+      "moveInDate": "2022-12-28",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0042",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-402",
+      "building": "Marigold Lofts",
+      "unit": "402",
+      "moveInDate": "2022-02-14",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b2-403",
+      "building": "Marigold Lofts",
+      "unit": "403",
+      "moveInDate": "2027-01-22",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0043",
+          "kind": "Move-in",
+          "due": "2027-01-22",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-404",
+      "building": "Marigold Lofts",
+      "unit": "404",
+      "moveInDate": "2027-01-15",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0044",
+          "kind": "Move-in",
+          "due": "2027-01-15",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-405",
+      "building": "Marigold Lofts",
+      "unit": "405",
+      "moveInDate": "2022-07-19",
+      "moveOutDate": "2026-12-30",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0045",
+          "kind": "Move-out",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-406",
+      "building": "Marigold Lofts",
+      "unit": "406",
+      "moveInDate": "2023-12-21",
+      "moveOutDate": "2027-01-20",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0046",
+          "kind": "Move-out",
+          "due": "2027-01-20",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-501",
+      "building": "Marigold Lofts",
+      "unit": "501",
+      "moveInDate": "2023-02-08",
+      "moveOutDate": "2026-12-22",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0047",
+          "kind": "Repair",
+          "due": "2027-01-02",
+          "priority": "Urgent",
+          "description": "Railing moves under light pressure",
+          "status": "Pending contractor contact",
+          "itemId": "25"
+        }
+      ]
+    },
+    {
+      "unitId": "b2-502",
+      "building": "Marigold Lofts",
+      "unit": "502",
+      "moveInDate": "2023-01-13",
+      "moveOutDate": "2026-12-23",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0048",
+          "kind": "Repair",
+          "due": "2027-01-02",
+          "priority": "Normal",
+          "description": "Lower hinge detached",
+          "status": "Pending contractor contact",
+          "itemId": "9"
+        }
+      ]
+    },
+    {
+      "unitId": "b2-503",
+      "building": "Marigold Lofts",
+      "unit": "503",
+      "moveInDate": "2023-05-28",
+      "moveOutDate": "2026-11-19",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0049",
+          "kind": "Repair",
+          "due": "2026-12-27",
+          "priority": "Normal",
+          "description": "Lower hinge detached",
+          "status": "Estimate received",
+          "itemId": "9",
+          "quote": {
+            "contractorId": "C22",
+            "itemId": "9",
+            "cents": 56400,
+            "reply": "Estimated CAD $564 for item 9."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b2-504",
+      "building": "Marigold Lofts",
+      "unit": "504",
+      "moveInDate": "2022-12-25",
+      "moveOutDate": "2026-12-23",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b2-505",
+      "building": "Marigold Lofts",
+      "unit": "505",
+      "moveInDate": "2022-07-29",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0050",
+          "kind": "To-do",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b2-506",
+      "building": "Marigold Lofts",
+      "unit": "506",
+      "moveInDate": "2023-06-20",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b3-101",
+      "building": "Cedar & Finch",
+      "unit": "101",
+      "moveInDate": "2027-01-19",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0051",
+          "kind": "Move-in",
+          "due": "2027-01-19",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        },
+        {
+          "taskId": "T0052",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-102",
+      "building": "Cedar & Finch",
+      "unit": "102",
+      "moveInDate": "2027-01-12",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0053",
+          "kind": "Move-in",
+          "due": "2027-01-12",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-103",
+      "building": "Cedar & Finch",
+      "unit": "103",
+      "moveInDate": "2022-06-21",
+      "moveOutDate": "2027-01-23",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0054",
+          "kind": "Move-out",
+          "due": "2027-01-23",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-104",
+      "building": "Cedar & Finch",
+      "unit": "104",
+      "moveInDate": "2024-10-24",
+      "moveOutDate": "2027-01-03",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0055",
+          "kind": "Move-out",
+          "due": "2027-01-03",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-105",
+      "building": "Cedar & Finch",
+      "unit": "105",
+      "moveInDate": "2023-10-20",
+      "moveOutDate": "2026-12-02",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0056",
+          "kind": "Repair",
+          "due": "2026-12-31",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b3-106",
+      "building": "Cedar & Finch",
+      "unit": "106",
+      "moveInDate": "2023-07-07",
+      "moveOutDate": "2026-11-29",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0057",
+          "kind": "Repair",
+          "due": "2026-12-26",
+          "priority": "Normal",
+          "description": "Lower hinge detached",
+          "status": "Pending contractor contact",
+          "itemId": "9"
+        }
+      ]
+    },
+    {
+      "unitId": "b3-201",
+      "building": "Cedar & Finch",
+      "unit": "201",
+      "moveInDate": "2022-09-06",
+      "moveOutDate": "2026-12-18",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0058",
+          "kind": "Repair",
+          "due": "2026-12-27",
+          "priority": "Normal",
+          "description": "Drip from the spout",
+          "status": "Estimate received",
+          "itemId": "11",
+          "quote": {
+            "contractorId": "C01",
+            "itemId": "11",
+            "cents": 61600,
+            "reply": "Estimated CAD $616 for item 11."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b3-202",
+      "building": "Cedar & Finch",
+      "unit": "202",
+      "moveInDate": "2022-09-20",
+      "moveOutDate": "2026-11-24",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b3-203",
+      "building": "Cedar & Finch",
+      "unit": "203",
+      "moveInDate": "2023-02-20",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0059",
+          "kind": "To-do",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-204",
+      "building": "Cedar & Finch",
+      "unit": "204",
+      "moveInDate": "2024-06-17",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b3-205",
+      "building": "Cedar & Finch",
+      "unit": "205",
+      "moveInDate": "2027-01-09",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0060",
+          "kind": "Move-in",
+          "due": "2027-01-09",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-206",
+      "building": "Cedar & Finch",
+      "unit": "206",
+      "moveInDate": "2027-01-18",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0061",
+          "kind": "Move-in",
+          "due": "2027-01-18",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-301",
+      "building": "Cedar & Finch",
+      "unit": "301",
+      "moveInDate": "2024-04-09",
+      "moveOutDate": "2027-01-04",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0062",
+          "kind": "Move-out",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-302",
+      "building": "Cedar & Finch",
+      "unit": "302",
+      "moveInDate": "2025-04-20",
+      "moveOutDate": "2027-01-12",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0063",
+          "kind": "Move-out",
+          "due": "2027-01-12",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-303",
+      "building": "Cedar & Finch",
+      "unit": "303",
+      "moveInDate": "2022-08-17",
+      "moveOutDate": "2026-11-20",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0064",
+          "kind": "Repair",
+          "due": "2027-01-03",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b3-304",
+      "building": "Cedar & Finch",
+      "unit": "304",
+      "moveInDate": "2023-01-23",
+      "moveOutDate": "2026-12-27",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0065",
+          "kind": "Repair",
+          "due": "2027-01-01",
+          "priority": "Normal",
+          "description": "Latch sticks",
+          "status": "Pending contractor contact",
+          "itemId": "20"
+        }
+      ]
+    },
+    {
+      "unitId": "b3-305",
+      "building": "Cedar & Finch",
+      "unit": "305",
+      "moveInDate": "2023-01-02",
+      "moveOutDate": "2026-12-15",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0066",
+          "kind": "Repair",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Water remains after drain cycle",
+          "status": "Estimate received",
+          "itemId": "12",
+          "quote": {
+            "contractorId": "C09",
+            "itemId": "12",
+            "cents": 61100,
+            "reply": "Estimated CAD $611 for item 12."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b3-306",
+      "building": "Cedar & Finch",
+      "unit": "306",
+      "moveInDate": "2023-09-26",
+      "moveOutDate": "2026-12-18",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b3-401",
+      "building": "Cedar & Finch",
+      "unit": "401",
+      "moveInDate": "2023-09-20",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0067",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-402",
+      "building": "Cedar & Finch",
+      "unit": "402",
+      "moveInDate": "2022-07-07",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b3-403",
+      "building": "Cedar & Finch",
+      "unit": "403",
+      "moveInDate": "2027-01-05",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0068",
+          "kind": "Move-in",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-404",
+      "building": "Cedar & Finch",
+      "unit": "404",
+      "moveInDate": "2027-01-22",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0069",
+          "kind": "Move-in",
+          "due": "2027-01-22",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-405",
+      "building": "Cedar & Finch",
+      "unit": "405",
+      "moveInDate": "2022-08-14",
+      "moveOutDate": "2027-01-23",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0070",
+          "kind": "Move-out",
+          "due": "2027-01-23",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-406",
+      "building": "Cedar & Finch",
+      "unit": "406",
+      "moveInDate": "2024-10-30",
+      "moveOutDate": "2027-01-06",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0071",
+          "kind": "Move-out",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-501",
+      "building": "Cedar & Finch",
+      "unit": "501",
+      "moveInDate": "2023-08-11",
+      "moveOutDate": "2026-12-27",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0072",
+          "kind": "Repair",
+          "due": "2026-12-28",
+          "priority": "Urgent",
+          "description": "Railing moves under light pressure",
+          "status": "Pending contractor contact",
+          "itemId": "25"
+        }
+      ]
+    },
+    {
+      "unitId": "b3-502",
+      "building": "Cedar & Finch",
+      "unit": "502",
+      "moveInDate": "2022-12-29",
+      "moveOutDate": "2026-12-05",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0073",
+          "kind": "Repair",
+          "due": "2027-01-03",
+          "priority": "Normal",
+          "description": "Drip from the spout",
+          "status": "Pending contractor contact",
+          "itemId": "11"
+        }
+      ]
+    },
+    {
+      "unitId": "b3-503",
+      "building": "Cedar & Finch",
+      "unit": "503",
+      "moveInDate": "2024-03-03",
+      "moveOutDate": "2026-12-09",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0074",
+          "kind": "Repair",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Water remains after drain cycle",
+          "status": "Estimate received",
+          "itemId": "12",
+          "quote": {
+            "contractorId": "C15",
+            "itemId": "12",
+            "cents": 28200,
+            "reply": "Estimated CAD $282 for item 12."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b3-504",
+      "building": "Cedar & Finch",
+      "unit": "504",
+      "moveInDate": "2022-08-01",
+      "moveOutDate": "2026-12-09",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b3-505",
+      "building": "Cedar & Finch",
+      "unit": "505",
+      "moveInDate": "2022-07-30",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0075",
+          "kind": "To-do",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b3-506",
+      "building": "Cedar & Finch",
+      "unit": "506",
+      "moveInDate": "2025-05-01",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b4-101",
+      "building": "Orchard Walk",
+      "unit": "101",
+      "moveInDate": "2027-01-13",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0076",
+          "kind": "Move-in",
+          "due": "2027-01-13",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        },
+        {
+          "taskId": "T0077",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-102",
+      "building": "Orchard Walk",
+      "unit": "102",
+      "moveInDate": "2027-01-10",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0078",
+          "kind": "Move-in",
+          "due": "2027-01-10",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-103",
+      "building": "Orchard Walk",
+      "unit": "103",
+      "moveInDate": "2022-12-13",
+      "moveOutDate": "2027-01-15",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0079",
+          "kind": "Move-out",
+          "due": "2027-01-15",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-104",
+      "building": "Orchard Walk",
+      "unit": "104",
+      "moveInDate": "2024-11-10",
+      "moveOutDate": "2026-12-27",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0080",
+          "kind": "Move-out",
+          "due": "2026-12-27",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-105",
+      "building": "Orchard Walk",
+      "unit": "105",
+      "moveInDate": "2022-05-27",
+      "moveOutDate": "2026-11-29",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0081",
+          "kind": "Repair",
+          "due": "2027-01-02",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b4-106",
+      "building": "Orchard Walk",
+      "unit": "106",
+      "moveInDate": "2024-02-09",
+      "moveOutDate": "2026-12-10",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0082",
+          "kind": "Repair",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Latch sticks",
+          "status": "Pending contractor contact",
+          "itemId": "20"
+        }
+      ]
+    },
+    {
+      "unitId": "b4-201",
+      "building": "Orchard Walk",
+      "unit": "201",
+      "moveInDate": "2023-07-31",
+      "moveOutDate": "2026-12-09",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0083",
+          "kind": "Repair",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Lower hinge detached",
+          "status": "Estimate received",
+          "itemId": "9",
+          "quote": {
+            "contractorId": "C16",
+            "itemId": "9",
+            "cents": 35700,
+            "reply": "Estimated CAD $357 for item 9."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b4-202",
+      "building": "Orchard Walk",
+      "unit": "202",
+      "moveInDate": "2023-04-04",
+      "moveOutDate": "2026-12-24",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b4-203",
+      "building": "Orchard Walk",
+      "unit": "203",
+      "moveInDate": "2024-01-24",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0084",
+          "kind": "To-do",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-204",
+      "building": "Orchard Walk",
+      "unit": "204",
+      "moveInDate": "2025-04-15",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b4-205",
+      "building": "Orchard Walk",
+      "unit": "205",
+      "moveInDate": "2027-01-05",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0085",
+          "kind": "Move-in",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-206",
+      "building": "Orchard Walk",
+      "unit": "206",
+      "moveInDate": "2027-01-07",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0086",
+          "kind": "Move-in",
+          "due": "2027-01-07",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-301",
+      "building": "Orchard Walk",
+      "unit": "301",
+      "moveInDate": "2024-01-08",
+      "moveOutDate": "2026-12-25",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0087",
+          "kind": "Move-out",
+          "due": "2026-12-25",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-302",
+      "building": "Orchard Walk",
+      "unit": "302",
+      "moveInDate": "2023-06-09",
+      "moveOutDate": "2027-01-05",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0088",
+          "kind": "Move-out",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-303",
+      "building": "Orchard Walk",
+      "unit": "303",
+      "moveInDate": "2023-04-13",
+      "moveOutDate": "2026-12-08",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0089",
+          "kind": "Repair",
+          "due": "2027-01-06",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b4-304",
+      "building": "Orchard Walk",
+      "unit": "304",
+      "moveInDate": "2022-05-01",
+      "moveOutDate": "2026-11-27",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0090",
+          "kind": "Repair",
+          "due": "2027-01-01",
+          "priority": "Normal",
+          "description": "Drip from the spout",
+          "status": "Pending contractor contact",
+          "itemId": "11"
+        }
+      ]
+    },
+    {
+      "unitId": "b4-305",
+      "building": "Orchard Walk",
+      "unit": "305",
+      "moveInDate": "2022-11-13",
+      "moveOutDate": "2026-12-09",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0091",
+          "kind": "Repair",
+          "due": "2026-12-25",
+          "priority": "Normal",
+          "description": "Water remains after drain cycle",
+          "status": "Estimate received",
+          "itemId": "12",
+          "quote": {
+            "contractorId": "C03",
+            "itemId": "12",
+            "cents": 83700,
+            "reply": "Estimated CAD $837 for item 12."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b4-306",
+      "building": "Orchard Walk",
+      "unit": "306",
+      "moveInDate": "2022-02-24",
+      "moveOutDate": "2026-12-19",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b4-401",
+      "building": "Orchard Walk",
+      "unit": "401",
+      "moveInDate": "2023-04-10",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0092",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-402",
+      "building": "Orchard Walk",
+      "unit": "402",
+      "moveInDate": "2023-12-27",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b4-403",
+      "building": "Orchard Walk",
+      "unit": "403",
+      "moveInDate": "2027-01-11",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0093",
+          "kind": "Move-in",
+          "due": "2027-01-11",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-404",
+      "building": "Orchard Walk",
+      "unit": "404",
+      "moveInDate": "2027-01-20",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0094",
+          "kind": "Move-in",
+          "due": "2027-01-20",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-405",
+      "building": "Orchard Walk",
+      "unit": "405",
+      "moveInDate": "2022-06-30",
+      "moveOutDate": "2027-01-07",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0095",
+          "kind": "Move-out",
+          "due": "2027-01-07",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-406",
+      "building": "Orchard Walk",
+      "unit": "406",
+      "moveInDate": "2024-06-12",
+      "moveOutDate": "2027-01-19",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0096",
+          "kind": "Move-out",
+          "due": "2027-01-19",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-501",
+      "building": "Orchard Walk",
+      "unit": "501",
+      "moveInDate": "2024-07-28",
+      "moveOutDate": "2026-12-08",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0097",
+          "kind": "Repair",
+          "due": "2027-01-06",
+          "priority": "Urgent",
+          "description": "Railing moves under light pressure",
+          "status": "Pending contractor contact",
+          "itemId": "25"
+        }
+      ]
+    },
+    {
+      "unitId": "b4-502",
+      "building": "Orchard Walk",
+      "unit": "502",
+      "moveInDate": "2025-05-02",
+      "moveOutDate": "2026-12-18",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0098",
+          "kind": "Repair",
+          "due": "2027-01-01",
+          "priority": "Normal",
+          "description": "Latch sticks",
+          "status": "Pending contractor contact",
+          "itemId": "20"
+        }
+      ]
+    },
+    {
+      "unitId": "b4-503",
+      "building": "Orchard Walk",
+      "unit": "503",
+      "moveInDate": "2024-12-25",
+      "moveOutDate": "2026-12-24",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0099",
+          "kind": "Repair",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Lower hinge detached",
+          "status": "Estimate received",
+          "itemId": "9",
+          "quote": {
+            "contractorId": "C16",
+            "itemId": "9",
+            "cents": 80200,
+            "reply": "Estimated CAD $802 for item 9."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b4-504",
+      "building": "Orchard Walk",
+      "unit": "504",
+      "moveInDate": "2023-11-24",
+      "moveOutDate": "2026-12-27",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b4-505",
+      "building": "Orchard Walk",
+      "unit": "505",
+      "moveInDate": "2023-01-07",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0100",
+          "kind": "To-do",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b4-506",
+      "building": "Orchard Walk",
+      "unit": "506",
+      "moveInDate": "2024-07-15",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b5-101",
+      "building": "Juniper House",
+      "unit": "101",
+      "moveInDate": "2027-01-19",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0101",
+          "kind": "Move-in",
+          "due": "2027-01-19",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        },
+        {
+          "taskId": "T0102",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-102",
+      "building": "Juniper House",
+      "unit": "102",
+      "moveInDate": "2026-12-29",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0103",
+          "kind": "Move-in",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-103",
+      "building": "Juniper House",
+      "unit": "103",
+      "moveInDate": "2024-03-08",
+      "moveOutDate": "2026-12-26",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0104",
+          "kind": "Move-out",
+          "due": "2026-12-26",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-104",
+      "building": "Juniper House",
+      "unit": "104",
+      "moveInDate": "2024-01-20",
+      "moveOutDate": "2027-01-01",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0105",
+          "kind": "Move-out",
+          "due": "2027-01-01",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-105",
+      "building": "Juniper House",
+      "unit": "105",
+      "moveInDate": "2024-04-03",
+      "moveOutDate": "2026-12-08",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0106",
+          "kind": "Repair",
+          "due": "2026-12-28",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b5-106",
+      "building": "Juniper House",
+      "unit": "106",
+      "moveInDate": "2025-01-13",
+      "moveOutDate": "2026-12-24",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0107",
+          "kind": "Repair",
+          "due": "2027-01-01",
+          "priority": "Normal",
+          "description": "Drip from the spout",
+          "status": "Pending contractor contact",
+          "itemId": "11"
+        }
+      ]
+    },
+    {
+      "unitId": "b5-201",
+      "building": "Juniper House",
+      "unit": "201",
+      "moveInDate": "2023-07-28",
+      "moveOutDate": "2026-12-09",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0108",
+          "kind": "Repair",
+          "due": "2026-12-27",
+          "priority": "Normal",
+          "description": "Latch sticks",
+          "status": "Estimate received",
+          "itemId": "20",
+          "quote": {
+            "contractorId": "C16",
+            "itemId": "20",
+            "cents": 41300,
+            "reply": "Estimated CAD $413 for item 20."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b5-202",
+      "building": "Juniper House",
+      "unit": "202",
+      "moveInDate": "2024-07-23",
+      "moveOutDate": "2026-12-14",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b5-203",
+      "building": "Juniper House",
+      "unit": "203",
+      "moveInDate": "2024-09-14",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0109",
+          "kind": "To-do",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-204",
+      "building": "Juniper House",
+      "unit": "204",
+      "moveInDate": "2023-01-09",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b5-205",
+      "building": "Juniper House",
+      "unit": "205",
+      "moveInDate": "2027-01-17",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0110",
+          "kind": "Move-in",
+          "due": "2027-01-17",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-206",
+      "building": "Juniper House",
+      "unit": "206",
+      "moveInDate": "2027-01-14",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0111",
+          "kind": "Move-in",
+          "due": "2027-01-14",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-301",
+      "building": "Juniper House",
+      "unit": "301",
+      "moveInDate": "2022-06-29",
+      "moveOutDate": "2027-01-16",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0112",
+          "kind": "Move-out",
+          "due": "2027-01-16",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-302",
+      "building": "Juniper House",
+      "unit": "302",
+      "moveInDate": "2022-09-26",
+      "moveOutDate": "2027-01-18",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0113",
+          "kind": "Move-out",
+          "due": "2027-01-18",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-303",
+      "building": "Juniper House",
+      "unit": "303",
+      "moveInDate": "2022-03-22",
+      "moveOutDate": "2026-12-16",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0114",
+          "kind": "Repair",
+          "due": "2026-12-28",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b5-304",
+      "building": "Juniper House",
+      "unit": "304",
+      "moveInDate": "2025-03-25",
+      "moveOutDate": "2026-12-13",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0115",
+          "kind": "Repair",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Long scrape near the sofa",
+          "status": "Pending contractor contact",
+          "itemId": "4"
+        }
+      ]
+    },
+    {
+      "unitId": "b5-305",
+      "building": "Juniper House",
+      "unit": "305",
+      "moveInDate": "2024-06-10",
+      "moveOutDate": "2026-11-24",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0116",
+          "kind": "Repair",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Water remains after drain cycle",
+          "status": "Estimate received",
+          "itemId": "12",
+          "quote": {
+            "contractorId": "C09",
+            "itemId": "12",
+            "cents": 34000,
+            "reply": "Estimated CAD $340 for item 12."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b5-306",
+      "building": "Juniper House",
+      "unit": "306",
+      "moveInDate": "2024-11-20",
+      "moveOutDate": "2026-11-22",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b5-401",
+      "building": "Juniper House",
+      "unit": "401",
+      "moveInDate": "2023-07-09",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0117",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-402",
+      "building": "Juniper House",
+      "unit": "402",
+      "moveInDate": "2025-01-13",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b5-403",
+      "building": "Juniper House",
+      "unit": "403",
+      "moveInDate": "2027-01-07",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0118",
+          "kind": "Move-in",
+          "due": "2027-01-07",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-404",
+      "building": "Juniper House",
+      "unit": "404",
+      "moveInDate": "2027-01-07",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0119",
+          "kind": "Move-in",
+          "due": "2027-01-07",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-405",
+      "building": "Juniper House",
+      "unit": "405",
+      "moveInDate": "2024-11-05",
+      "moveOutDate": "2027-01-13",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0120",
+          "kind": "Move-out",
+          "due": "2027-01-13",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-406",
+      "building": "Juniper House",
+      "unit": "406",
+      "moveInDate": "2023-05-06",
+      "moveOutDate": "2027-01-07",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0121",
+          "kind": "Move-out",
+          "due": "2027-01-07",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-501",
+      "building": "Juniper House",
+      "unit": "501",
+      "moveInDate": "2024-12-11",
+      "moveOutDate": "2026-12-23",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0122",
+          "kind": "Repair",
+          "due": "2026-12-29",
+          "priority": "Urgent",
+          "description": "Railing moves under light pressure",
+          "status": "Pending contractor contact",
+          "itemId": "25"
+        }
+      ]
+    },
+    {
+      "unitId": "b5-502",
+      "building": "Juniper House",
+      "unit": "502",
+      "moveInDate": "2023-12-21",
+      "moveOutDate": "2026-11-28",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0123",
+          "kind": "Repair",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Drip from the spout",
+          "status": "Pending contractor contact",
+          "itemId": "11"
+        }
+      ]
+    },
+    {
+      "unitId": "b5-503",
+      "building": "Juniper House",
+      "unit": "503",
+      "moveInDate": "2024-04-14",
+      "moveOutDate": "2026-12-14",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0124",
+          "kind": "Repair",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Fan rattles when running",
+          "status": "Estimate received",
+          "itemId": "18",
+          "quote": {
+            "contractorId": "C06",
+            "itemId": "18",
+            "cents": 33800,
+            "reply": "Estimated CAD $338 for item 18."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b5-504",
+      "building": "Juniper House",
+      "unit": "504",
+      "moveInDate": "2025-02-28",
+      "moveOutDate": "2026-12-12",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b5-505",
+      "building": "Juniper House",
+      "unit": "505",
+      "moveInDate": "2024-01-22",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0125",
+          "kind": "To-do",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b5-506",
+      "building": "Juniper House",
+      "unit": "506",
+      "moveInDate": "2023-08-13",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b6-101",
+      "building": "Harbour Mews",
+      "unit": "101",
+      "moveInDate": "2027-01-08",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0126",
+          "kind": "Move-in",
+          "due": "2027-01-08",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        },
+        {
+          "taskId": "T0127",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-102",
+      "building": "Harbour Mews",
+      "unit": "102",
+      "moveInDate": "2027-01-14",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0128",
+          "kind": "Move-in",
+          "due": "2027-01-14",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-103",
+      "building": "Harbour Mews",
+      "unit": "103",
+      "moveInDate": "2022-04-05",
+      "moveOutDate": "2027-01-12",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0129",
+          "kind": "Move-out",
+          "due": "2027-01-12",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-104",
+      "building": "Harbour Mews",
+      "unit": "104",
+      "moveInDate": "2022-03-02",
+      "moveOutDate": "2026-12-23",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0130",
+          "kind": "Move-out",
+          "due": "2026-12-23",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-105",
+      "building": "Harbour Mews",
+      "unit": "105",
+      "moveInDate": "2022-03-19",
+      "moveOutDate": "2026-11-25",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0131",
+          "kind": "Repair",
+          "due": "2026-12-31",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b6-106",
+      "building": "Harbour Mews",
+      "unit": "106",
+      "moveInDate": "2024-08-05",
+      "moveOutDate": "2026-12-04",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0132",
+          "kind": "Repair",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Latch sticks",
+          "status": "Pending contractor contact",
+          "itemId": "20"
+        }
+      ]
+    },
+    {
+      "unitId": "b6-201",
+      "building": "Harbour Mews",
+      "unit": "201",
+      "moveInDate": "2023-09-23",
+      "moveOutDate": "2026-11-28",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0133",
+          "kind": "Repair",
+          "due": "2026-12-28",
+          "priority": "Normal",
+          "description": "Long scrape near the sofa",
+          "status": "Estimate received",
+          "itemId": "4",
+          "quote": {
+            "contractorId": "C14",
+            "itemId": "4",
+            "cents": 63900,
+            "reply": "Estimated CAD $639 for item 4."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b6-202",
+      "building": "Harbour Mews",
+      "unit": "202",
+      "moveInDate": "2024-04-02",
+      "moveOutDate": "2026-12-06",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b6-203",
+      "building": "Harbour Mews",
+      "unit": "203",
+      "moveInDate": "2024-10-26",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0134",
+          "kind": "To-do",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-204",
+      "building": "Harbour Mews",
+      "unit": "204",
+      "moveInDate": "2024-06-10",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b6-205",
+      "building": "Harbour Mews",
+      "unit": "205",
+      "moveInDate": "2027-01-06",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0135",
+          "kind": "Move-in",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-206",
+      "building": "Harbour Mews",
+      "unit": "206",
+      "moveInDate": "2026-12-29",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0136",
+          "kind": "Move-in",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-301",
+      "building": "Harbour Mews",
+      "unit": "301",
+      "moveInDate": "2023-08-02",
+      "moveOutDate": "2026-12-29",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0137",
+          "kind": "Move-out",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-302",
+      "building": "Harbour Mews",
+      "unit": "302",
+      "moveInDate": "2022-04-13",
+      "moveOutDate": "2026-12-23",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0138",
+          "kind": "Move-out",
+          "due": "2026-12-23",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-303",
+      "building": "Harbour Mews",
+      "unit": "303",
+      "moveInDate": "2023-12-04",
+      "moveOutDate": "2026-11-27",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0139",
+          "kind": "Repair",
+          "due": "2026-12-31",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b6-304",
+      "building": "Harbour Mews",
+      "unit": "304",
+      "moveInDate": "2025-04-14",
+      "moveOutDate": "2026-12-22",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0140",
+          "kind": "Repair",
+          "due": "2026-12-27",
+          "priority": "Normal",
+          "description": "Lower hinge detached",
+          "status": "Pending contractor contact",
+          "itemId": "9"
+        }
+      ]
+    },
+    {
+      "unitId": "b6-305",
+      "building": "Harbour Mews",
+      "unit": "305",
+      "moveInDate": "2022-06-24",
+      "moveOutDate": "2026-12-20",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0141",
+          "kind": "Repair",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Water remains after drain cycle",
+          "status": "Estimate received",
+          "itemId": "12",
+          "quote": {
+            "contractorId": "C09",
+            "itemId": "12",
+            "cents": 93600,
+            "reply": "Estimated CAD $936 for item 12."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b6-306",
+      "building": "Harbour Mews",
+      "unit": "306",
+      "moveInDate": "2025-03-22",
+      "moveOutDate": "2026-12-06",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b6-401",
+      "building": "Harbour Mews",
+      "unit": "401",
+      "moveInDate": "2023-03-18",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0142",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-402",
+      "building": "Harbour Mews",
+      "unit": "402",
+      "moveInDate": "2023-01-05",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b6-403",
+      "building": "Harbour Mews",
+      "unit": "403",
+      "moveInDate": "2027-01-03",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0143",
+          "kind": "Move-in",
+          "due": "2027-01-03",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-404",
+      "building": "Harbour Mews",
+      "unit": "404",
+      "moveInDate": "2027-01-09",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0144",
+          "kind": "Move-in",
+          "due": "2027-01-09",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-405",
+      "building": "Harbour Mews",
+      "unit": "405",
+      "moveInDate": "2022-05-31",
+      "moveOutDate": "2027-01-18",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0145",
+          "kind": "Move-out",
+          "due": "2027-01-18",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-406",
+      "building": "Harbour Mews",
+      "unit": "406",
+      "moveInDate": "2022-08-30",
+      "moveOutDate": "2026-12-20",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0146",
+          "kind": "Move-out",
+          "due": "2026-12-20",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-501",
+      "building": "Harbour Mews",
+      "unit": "501",
+      "moveInDate": "2023-04-11",
+      "moveOutDate": "2026-11-23",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0147",
+          "kind": "Repair",
+          "due": "2026-12-25",
+          "priority": "Urgent",
+          "description": "Railing moves under light pressure",
+          "status": "Pending contractor contact",
+          "itemId": "25"
+        }
+      ]
+    },
+    {
+      "unitId": "b6-502",
+      "building": "Harbour Mews",
+      "unit": "502",
+      "moveInDate": "2023-02-01",
+      "moveOutDate": "2026-12-24",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0148",
+          "kind": "Repair",
+          "due": "2026-12-31",
+          "priority": "Normal",
+          "description": "Long scrape near the sofa",
+          "status": "Pending contractor contact",
+          "itemId": "4"
+        }
+      ]
+    },
+    {
+      "unitId": "b6-503",
+      "building": "Harbour Mews",
+      "unit": "503",
+      "moveInDate": "2025-04-12",
+      "moveOutDate": "2026-11-25",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0149",
+          "kind": "Repair",
+          "due": "2026-12-26",
+          "priority": "Normal",
+          "description": "Lower hinge detached",
+          "status": "Estimate received",
+          "itemId": "9",
+          "quote": {
+            "contractorId": "C22",
+            "itemId": "9",
+            "cents": 52400,
+            "reply": "Estimated CAD $524 for item 9."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b6-504",
+      "building": "Harbour Mews",
+      "unit": "504",
+      "moveInDate": "2025-02-06",
+      "moveOutDate": "2026-12-16",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b6-505",
+      "building": "Harbour Mews",
+      "unit": "505",
+      "moveInDate": "2023-06-24",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0150",
+          "kind": "To-do",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b6-506",
+      "building": "Harbour Mews",
+      "unit": "506",
+      "moveInDate": "2024-02-19",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b7-101",
+      "building": "Linden Park",
+      "unit": "101",
+      "moveInDate": "2027-01-18",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0151",
+          "kind": "Move-in",
+          "due": "2027-01-18",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        },
+        {
+          "taskId": "T0152",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-102",
+      "building": "Linden Park",
+      "unit": "102",
+      "moveInDate": "2027-01-08",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0153",
+          "kind": "Move-in",
+          "due": "2027-01-08",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-103",
+      "building": "Linden Park",
+      "unit": "103",
+      "moveInDate": "2022-08-29",
+      "moveOutDate": "2027-01-06",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0154",
+          "kind": "Move-out",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-104",
+      "building": "Linden Park",
+      "unit": "104",
+      "moveInDate": "2022-02-14",
+      "moveOutDate": "2027-01-04",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0155",
+          "kind": "Move-out",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-105",
+      "building": "Linden Park",
+      "unit": "105",
+      "moveInDate": "2025-01-23",
+      "moveOutDate": "2026-12-26",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0156",
+          "kind": "Repair",
+          "due": "2026-12-25",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b7-106",
+      "building": "Linden Park",
+      "unit": "106",
+      "moveInDate": "2023-02-19",
+      "moveOutDate": "2026-11-22",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0157",
+          "kind": "Repair",
+          "due": "2027-01-04",
+          "priority": "Normal",
+          "description": "Lower hinge detached",
+          "status": "Pending contractor contact",
+          "itemId": "9"
+        }
+      ]
+    },
+    {
+      "unitId": "b7-201",
+      "building": "Linden Park",
+      "unit": "201",
+      "moveInDate": "2024-02-20",
+      "moveOutDate": "2026-11-21",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0158",
+          "kind": "Repair",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Fan rattles when running",
+          "status": "Estimate received",
+          "itemId": "18",
+          "quote": {
+            "contractorId": "C06",
+            "itemId": "18",
+            "cents": 90700,
+            "reply": "Estimated CAD $907 for item 18."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b7-202",
+      "building": "Linden Park",
+      "unit": "202",
+      "moveInDate": "2023-11-16",
+      "moveOutDate": "2026-12-22",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b7-203",
+      "building": "Linden Park",
+      "unit": "203",
+      "moveInDate": "2025-02-10",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0159",
+          "kind": "To-do",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-204",
+      "building": "Linden Park",
+      "unit": "204",
+      "moveInDate": "2023-08-23",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b7-205",
+      "building": "Linden Park",
+      "unit": "205",
+      "moveInDate": "2027-01-05",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0160",
+          "kind": "Move-in",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-206",
+      "building": "Linden Park",
+      "unit": "206",
+      "moveInDate": "2027-01-06",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0161",
+          "kind": "Move-in",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-301",
+      "building": "Linden Park",
+      "unit": "301",
+      "moveInDate": "2024-11-18",
+      "moveOutDate": "2027-01-22",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0162",
+          "kind": "Move-out",
+          "due": "2027-01-22",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-302",
+      "building": "Linden Park",
+      "unit": "302",
+      "moveInDate": "2023-02-01",
+      "moveOutDate": "2026-12-25",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0163",
+          "kind": "Move-out",
+          "due": "2026-12-25",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-303",
+      "building": "Linden Park",
+      "unit": "303",
+      "moveInDate": "2023-03-05",
+      "moveOutDate": "2026-12-01",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0164",
+          "kind": "Repair",
+          "due": "2027-01-04",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b7-304",
+      "building": "Linden Park",
+      "unit": "304",
+      "moveInDate": "2022-04-16",
+      "moveOutDate": "2026-12-06",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0165",
+          "kind": "Repair",
+          "due": "2026-12-25",
+          "priority": "Normal",
+          "description": "Lower hinge detached",
+          "status": "Pending contractor contact",
+          "itemId": "9"
+        }
+      ]
+    },
+    {
+      "unitId": "b7-305",
+      "building": "Linden Park",
+      "unit": "305",
+      "moveInDate": "2022-08-25",
+      "moveOutDate": "2026-12-11",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0166",
+          "kind": "Repair",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Long scrape near the sofa",
+          "status": "Estimate received",
+          "itemId": "4",
+          "quote": {
+            "contractorId": "C20",
+            "itemId": "4",
+            "cents": 89600,
+            "reply": "Estimated CAD $896 for item 4."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b7-306",
+      "building": "Linden Park",
+      "unit": "306",
+      "moveInDate": "2022-03-17",
+      "moveOutDate": "2026-11-24",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b7-401",
+      "building": "Linden Park",
+      "unit": "401",
+      "moveInDate": "2023-06-04",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0167",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-402",
+      "building": "Linden Park",
+      "unit": "402",
+      "moveInDate": "2024-01-22",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b7-403",
+      "building": "Linden Park",
+      "unit": "403",
+      "moveInDate": "2027-01-22",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0168",
+          "kind": "Move-in",
+          "due": "2027-01-22",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-404",
+      "building": "Linden Park",
+      "unit": "404",
+      "moveInDate": "2027-01-08",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0169",
+          "kind": "Move-in",
+          "due": "2027-01-08",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-405",
+      "building": "Linden Park",
+      "unit": "405",
+      "moveInDate": "2022-11-23",
+      "moveOutDate": "2027-01-13",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0170",
+          "kind": "Move-out",
+          "due": "2027-01-13",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-406",
+      "building": "Linden Park",
+      "unit": "406",
+      "moveInDate": "2022-03-03",
+      "moveOutDate": "2027-01-22",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0171",
+          "kind": "Move-out",
+          "due": "2027-01-22",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-501",
+      "building": "Linden Park",
+      "unit": "501",
+      "moveInDate": "2024-07-04",
+      "moveOutDate": "2026-11-27",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0172",
+          "kind": "Repair",
+          "due": "2027-01-03",
+          "priority": "Urgent",
+          "description": "Railing moves under light pressure",
+          "status": "Pending contractor contact",
+          "itemId": "25"
+        }
+      ]
+    },
+    {
+      "unitId": "b7-502",
+      "building": "Linden Park",
+      "unit": "502",
+      "moveInDate": "2024-05-31",
+      "moveOutDate": "2026-11-24",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0173",
+          "kind": "Repair",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Drip from the spout",
+          "status": "Pending contractor contact",
+          "itemId": "11"
+        }
+      ]
+    },
+    {
+      "unitId": "b7-503",
+      "building": "Linden Park",
+      "unit": "503",
+      "moveInDate": "2023-09-24",
+      "moveOutDate": "2026-12-06",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0174",
+          "kind": "Repair",
+          "due": "2026-12-31",
+          "priority": "Normal",
+          "description": "Drip from the spout",
+          "status": "Estimate received",
+          "itemId": "11",
+          "quote": {
+            "contractorId": "C19",
+            "itemId": "11",
+            "cents": 83800,
+            "reply": "Estimated CAD $838 for item 11."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b7-504",
+      "building": "Linden Park",
+      "unit": "504",
+      "moveInDate": "2022-07-31",
+      "moveOutDate": "2026-12-20",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b7-505",
+      "building": "Linden Park",
+      "unit": "505",
+      "moveInDate": "2022-03-02",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0175",
+          "kind": "To-do",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b7-506",
+      "building": "Linden Park",
+      "unit": "506",
+      "moveInDate": "2022-09-27",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b8-101",
+      "building": "Willow Terrace",
+      "unit": "101",
+      "moveInDate": "2027-01-02",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0176",
+          "kind": "Move-in",
+          "due": "2027-01-02",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        },
+        {
+          "taskId": "T0177",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-102",
+      "building": "Willow Terrace",
+      "unit": "102",
+      "moveInDate": "2027-01-13",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0178",
+          "kind": "Move-in",
+          "due": "2027-01-13",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-103",
+      "building": "Willow Terrace",
+      "unit": "103",
+      "moveInDate": "2022-09-17",
+      "moveOutDate": "2027-01-10",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0179",
+          "kind": "Move-out",
+          "due": "2027-01-10",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-104",
+      "building": "Willow Terrace",
+      "unit": "104",
+      "moveInDate": "2024-05-16",
+      "moveOutDate": "2027-01-05",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0180",
+          "kind": "Move-out",
+          "due": "2027-01-05",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-105",
+      "building": "Willow Terrace",
+      "unit": "105",
+      "moveInDate": "2023-02-23",
+      "moveOutDate": "2026-12-25",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0181",
+          "kind": "Repair",
+          "due": "2026-12-29",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b8-106",
+      "building": "Willow Terrace",
+      "unit": "106",
+      "moveInDate": "2024-06-24",
+      "moveOutDate": "2026-12-10",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0182",
+          "kind": "Repair",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Long scrape near the sofa",
+          "status": "Pending contractor contact",
+          "itemId": "4"
+        }
+      ]
+    },
+    {
+      "unitId": "b8-201",
+      "building": "Willow Terrace",
+      "unit": "201",
+      "moveInDate": "2023-08-27",
+      "moveOutDate": "2026-11-28",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0183",
+          "kind": "Repair",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Long scrape near the sofa",
+          "status": "Estimate received",
+          "itemId": "4",
+          "quote": {
+            "contractorId": "C20",
+            "itemId": "4",
+            "cents": 63300,
+            "reply": "Estimated CAD $633 for item 4."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b8-202",
+      "building": "Willow Terrace",
+      "unit": "202",
+      "moveInDate": "2022-03-23",
+      "moveOutDate": "2026-11-27",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b8-203",
+      "building": "Willow Terrace",
+      "unit": "203",
+      "moveInDate": "2023-11-11",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0184",
+          "kind": "To-do",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-204",
+      "building": "Willow Terrace",
+      "unit": "204",
+      "moveInDate": "2024-03-22",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b8-205",
+      "building": "Willow Terrace",
+      "unit": "205",
+      "moveInDate": "2027-01-12",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0185",
+          "kind": "Move-in",
+          "due": "2027-01-12",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-206",
+      "building": "Willow Terrace",
+      "unit": "206",
+      "moveInDate": "2027-01-21",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0186",
+          "kind": "Move-in",
+          "due": "2027-01-21",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-301",
+      "building": "Willow Terrace",
+      "unit": "301",
+      "moveInDate": "2023-03-14",
+      "moveOutDate": "2027-01-19",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0187",
+          "kind": "Move-out",
+          "due": "2027-01-19",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-302",
+      "building": "Willow Terrace",
+      "unit": "302",
+      "moveInDate": "2022-05-28",
+      "moveOutDate": "2027-01-08",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0188",
+          "kind": "Move-out",
+          "due": "2027-01-08",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-303",
+      "building": "Willow Terrace",
+      "unit": "303",
+      "moveInDate": "2024-07-25",
+      "moveOutDate": "2026-12-24",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0189",
+          "kind": "Repair",
+          "due": "2027-01-05",
+          "priority": "Urgent",
+          "description": "Alarm missing from bracket",
+          "status": "Pending contractor contact",
+          "itemId": "3"
+        }
+      ]
+    },
+    {
+      "unitId": "b8-304",
+      "building": "Willow Terrace",
+      "unit": "304",
+      "moveInDate": "2022-04-14",
+      "moveOutDate": "2026-12-21",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0190",
+          "kind": "Repair",
+          "due": "2027-01-01",
+          "priority": "Normal",
+          "description": "Latch sticks",
+          "status": "Pending contractor contact",
+          "itemId": "20"
+        }
+      ]
+    },
+    {
+      "unitId": "b8-305",
+      "building": "Willow Terrace",
+      "unit": "305",
+      "moveInDate": "2024-03-06",
+      "moveOutDate": "2026-11-28",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0191",
+          "kind": "Repair",
+          "due": "2027-01-06",
+          "priority": "Normal",
+          "description": "Long scrape near the sofa",
+          "status": "Estimate received",
+          "itemId": "4",
+          "quote": {
+            "contractorId": "C14",
+            "itemId": "4",
+            "cents": 94600,
+            "reply": "Estimated CAD $946 for item 4."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b8-306",
+      "building": "Willow Terrace",
+      "unit": "306",
+      "moveInDate": "2023-05-26",
+      "moveOutDate": "2026-11-29",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b8-401",
+      "building": "Willow Terrace",
+      "unit": "401",
+      "moveInDate": "2022-03-02",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0192",
+          "kind": "To-do",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-402",
+      "building": "Willow Terrace",
+      "unit": "402",
+      "moveInDate": "2023-01-10",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    },
+    {
+      "unitId": "b8-403",
+      "building": "Willow Terrace",
+      "unit": "403",
+      "moveInDate": "2027-01-19",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0193",
+          "kind": "Move-in",
+          "due": "2027-01-19",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-404",
+      "building": "Willow Terrace",
+      "unit": "404",
+      "moveInDate": "2027-01-10",
+      "moveOutDate": null,
+      "stage": "Move-in due",
+      "tasks": [
+        {
+          "taskId": "T0194",
+          "kind": "Move-in",
+          "due": "2027-01-10",
+          "priority": "Normal",
+          "description": "Complete the move-in inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-405",
+      "building": "Willow Terrace",
+      "unit": "405",
+      "moveInDate": "2024-03-24",
+      "moveOutDate": "2026-12-30",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0195",
+          "kind": "Move-out",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-406",
+      "building": "Willow Terrace",
+      "unit": "406",
+      "moveInDate": "2024-12-22",
+      "moveOutDate": "2026-12-22",
+      "stage": "Move-out due",
+      "tasks": [
+        {
+          "taskId": "T0196",
+          "kind": "Move-out",
+          "due": "2026-12-22",
+          "priority": "Normal",
+          "description": "Complete the move-out inspection",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-501",
+      "building": "Willow Terrace",
+      "unit": "501",
+      "moveInDate": "2022-04-15",
+      "moveOutDate": "2026-12-14",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0197",
+          "kind": "Repair",
+          "due": "2026-12-26",
+          "priority": "Urgent",
+          "description": "Railing moves under light pressure",
+          "status": "Pending contractor contact",
+          "itemId": "25"
+        }
+      ]
+    },
+    {
+      "unitId": "b8-502",
+      "building": "Willow Terrace",
+      "unit": "502",
+      "moveInDate": "2022-01-31",
+      "moveOutDate": "2026-12-22",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0198",
+          "kind": "Repair",
+          "due": "2026-12-28",
+          "priority": "Normal",
+          "description": "Long scrape near the sofa",
+          "status": "Pending contractor contact",
+          "itemId": "4"
+        }
+      ]
+    },
+    {
+      "unitId": "b8-503",
+      "building": "Willow Terrace",
+      "unit": "503",
+      "moveInDate": "2022-10-26",
+      "moveOutDate": "2026-12-07",
+      "stage": "Moved out",
+      "tasks": [
+        {
+          "taskId": "T0199",
+          "kind": "Repair",
+          "due": "2026-12-29",
+          "priority": "Normal",
+          "description": "Lower hinge detached",
+          "status": "Estimate received",
+          "itemId": "9",
+          "quote": {
+            "contractorId": "C22",
+            "itemId": "9",
+            "cents": 81900,
+            "reply": "Estimated CAD $819 for item 9."
+          }
+        }
+      ]
+    },
+    {
+      "unitId": "b8-504",
+      "building": "Willow Terrace",
+      "unit": "504",
+      "moveInDate": "2025-04-27",
+      "moveOutDate": "2026-12-06",
+      "stage": "Moved out",
+      "tasks": []
+    },
+    {
+      "unitId": "b8-505",
+      "building": "Willow Terrace",
+      "unit": "505",
+      "moveInDate": "2024-05-06",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": [
+        {
+          "taskId": "T0200",
+          "kind": "To-do",
+          "due": "2026-12-30",
+          "priority": "Normal",
+          "description": "Check spare keys and entry fobs",
+          "status": "Open",
+          "itemId": null
+        }
+      ]
+    },
+    {
+      "unitId": "b8-506",
+      "building": "Willow Terrace",
+      "unit": "506",
+      "moveInDate": "2023-03-12",
+      "moveOutDate": null,
+      "stage": "Occupied",
+      "tasks": []
+    }
+  ],
+  "contractors": [
+    {
+      "contractorId": "C01",
+      "name": "North Plumbing",
+      "trade": "Plumbing",
+      "phone": "+1 416 555 0100",
+      "email": "trade1@example.invalid"
+    },
+    {
+      "contractorId": "C02",
+      "name": "North Flooring",
+      "trade": "Flooring",
+      "phone": "+1 416 555 0101",
+      "email": "trade2@example.invalid"
+    },
+    {
+      "contractorId": "C03",
+      "name": "North Appliances",
+      "trade": "Appliances",
+      "phone": "+1 416 555 0102",
+      "email": "trade3@example.invalid"
+    },
+    {
+      "contractorId": "C04",
+      "name": "North Carpentry",
+      "trade": "Carpentry",
+      "phone": "+1 416 555 0103",
+      "email": "trade4@example.invalid"
+    },
+    {
+      "contractorId": "C05",
+      "name": "North Painting",
+      "trade": "Painting",
+      "phone": "+1 416 555 0104",
+      "email": "trade5@example.invalid"
+    },
+    {
+      "contractorId": "C06",
+      "name": "North Electrical",
+      "trade": "Electrical",
+      "phone": "+1 416 555 0105",
+      "email": "trade6@example.invalid"
+    },
+    {
+      "contractorId": "C07",
+      "name": "Green Plumbing",
+      "trade": "Plumbing",
+      "phone": "+1 416 555 0106",
+      "email": "trade7@example.invalid"
+    },
+    {
+      "contractorId": "C08",
+      "name": "Green Flooring",
+      "trade": "Flooring",
+      "phone": "+1 416 555 0107",
+      "email": "trade8@example.invalid"
+    },
+    {
+      "contractorId": "C09",
+      "name": "Green Appliances",
+      "trade": "Appliances",
+      "phone": "+1 416 555 0108",
+      "email": "trade9@example.invalid"
+    },
+    {
+      "contractorId": "C10",
+      "name": "Green Carpentry",
+      "trade": "Carpentry",
+      "phone": "+1 416 555 0109",
+      "email": "trade10@example.invalid"
+    },
+    {
+      "contractorId": "C11",
+      "name": "Green Painting",
+      "trade": "Painting",
+      "phone": "+1 416 555 0110",
+      "email": "trade11@example.invalid"
+    },
+    {
+      "contractorId": "C12",
+      "name": "Green Electrical",
+      "trade": "Electrical",
+      "phone": "+1 416 555 0111",
+      "email": "trade12@example.invalid"
+    },
+    {
+      "contractorId": "C13",
+      "name": "Blue Plumbing",
+      "trade": "Plumbing",
+      "phone": "+1 416 555 0112",
+      "email": "trade13@example.invalid"
+    },
+    {
+      "contractorId": "C14",
+      "name": "Blue Flooring",
+      "trade": "Flooring",
+      "phone": "+1 416 555 0113",
+      "email": "trade14@example.invalid"
+    },
+    {
+      "contractorId": "C15",
+      "name": "Blue Appliances",
+      "trade": "Appliances",
+      "phone": "+1 416 555 0114",
+      "email": "trade15@example.invalid"
+    },
+    {
+      "contractorId": "C16",
+      "name": "Blue Carpentry",
+      "trade": "Carpentry",
+      "phone": "+1 416 555 0115",
+      "email": "trade16@example.invalid"
+    },
+    {
+      "contractorId": "C17",
+      "name": "Blue Painting",
+      "trade": "Painting",
+      "phone": "+1 416 555 0116",
+      "email": "trade17@example.invalid"
+    },
+    {
+      "contractorId": "C18",
+      "name": "Blue Electrical",
+      "trade": "Electrical",
+      "phone": "+1 416 555 0117",
+      "email": "trade18@example.invalid"
+    },
+    {
+      "contractorId": "C19",
+      "name": "West Plumbing",
+      "trade": "Plumbing",
+      "phone": "+1 416 555 0118",
+      "email": "trade19@example.invalid"
+    },
+    {
+      "contractorId": "C20",
+      "name": "West Flooring",
+      "trade": "Flooring",
+      "phone": "+1 416 555 0119",
+      "email": "trade20@example.invalid"
+    },
+    {
+      "contractorId": "C21",
+      "name": "West Appliances",
+      "trade": "Appliances",
+      "phone": "+1 416 555 0120",
+      "email": "trade21@example.invalid"
+    },
+    {
+      "contractorId": "C22",
+      "name": "West Carpentry",
+      "trade": "Carpentry",
+      "phone": "+1 416 555 0121",
+      "email": "trade22@example.invalid"
+    },
+    {
+      "contractorId": "C23",
+      "name": "West Painting",
+      "trade": "Painting",
+      "phone": "+1 416 555 0122",
+      "email": "trade23@example.invalid"
+    },
+    {
+      "contractorId": "C24",
+      "name": "West Electrical",
+      "trade": "Electrical",
+      "phone": "+1 416 555 0123",
+      "email": "trade24@example.invalid"
+    }
+  ]
+}

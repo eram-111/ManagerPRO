@@ -1,0 +1,218 @@
+{
+  "version": 1,
+  "unitId": "maple-210",
+  "building": "Maple Court",
+  "unit": "210",
+  "moveInDate": "2024-09-01",
+  "moveOutDate": "2026-12-15",
+  "items": [
+    {
+      "itemId": "1",
+      "room": "Entrance",
+      "name": "Door and lock",
+      "ageAtMoveIn": "2 years",
+      "rating": 5,
+      "note": ""
+    },
+    {
+      "itemId": "2",
+      "room": "Entrance",
+      "name": "Walls",
+      "ageAtMoveIn": "Painted before move-in",
+      "rating": 5,
+      "note": "Fresh paint"
+    },
+    {
+      "itemId": "3",
+      "room": "Entrance",
+      "name": "Smoke alarm",
+      "ageAtMoveIn": "2 years",
+      "rating": 5,
+      "note": "Tested, working"
+    },
+    {
+      "itemId": "4",
+      "room": "Living room",
+      "name": "Flooring, laminate",
+      "ageAtMoveIn": "1 year",
+      "rating": 5,
+      "note": "New last year, no marks"
+    },
+    {
+      "itemId": "5",
+      "room": "Living room",
+      "name": "Walls",
+      "ageAtMoveIn": "Painted before move-in",
+      "rating": 5,
+      "note": "Fresh paint"
+    },
+    {
+      "itemId": "6",
+      "room": "Living room",
+      "name": "Window and blinds",
+      "ageAtMoveIn": "3 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "7",
+      "room": "Living room",
+      "name": "Baseboard heater",
+      "ageAtMoveIn": "6 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "8",
+      "room": "Kitchen",
+      "name": "Countertop",
+      "ageAtMoveIn": "12 years",
+      "rating": 3,
+      "note": "Older, light scratches"
+    },
+    {
+      "itemId": "9",
+      "room": "Kitchen",
+      "name": "Cabinets",
+      "ageAtMoveIn": "12 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "10",
+      "room": "Kitchen",
+      "name": "Fridge and stove",
+      "ageAtMoveIn": "4 years",
+      "rating": 5,
+      "note": "Clean and working"
+    },
+    {
+      "itemId": "11",
+      "room": "Kitchen",
+      "name": "Tap",
+      "ageAtMoveIn": "12 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "12",
+      "room": "Kitchen",
+      "name": "Dishwasher",
+      "ageAtMoveIn": "8 years",
+      "rating": 2,
+      "note": "Door sticks, loud"
+    },
+    {
+      "itemId": "13",
+      "room": "Kitchen",
+      "name": "Flooring, vinyl",
+      "ageAtMoveIn": "5 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "14",
+      "room": "Bathroom",
+      "name": "Bathtub and tiles",
+      "ageAtMoveIn": "10 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "15",
+      "room": "Bathroom",
+      "name": "Ceiling",
+      "ageAtMoveIn": "10 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "16",
+      "room": "Bathroom",
+      "name": "Sink and mirror",
+      "ageAtMoveIn": "10 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "17",
+      "room": "Bathroom",
+      "name": "Towel bar",
+      "ageAtMoveIn": "3 years",
+      "rating": 5,
+      "note": ""
+    },
+    {
+      "itemId": "18",
+      "room": "Bathroom",
+      "name": "Exhaust fan",
+      "ageAtMoveIn": "10 years",
+      "rating": 3,
+      "note": "Noisy"
+    },
+    {
+      "itemId": "19",
+      "room": "Bedroom",
+      "name": "Flooring, carpet",
+      "ageAtMoveIn": "9 years",
+      "rating": 3,
+      "note": "Older carpet, some fading"
+    },
+    {
+      "itemId": "20",
+      "room": "Bedroom",
+      "name": "Door",
+      "ageAtMoveIn": "9 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "21",
+      "room": "Bedroom",
+      "name": "Closet",
+      "ageAtMoveIn": "9 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "22",
+      "room": "Bedroom",
+      "name": "Walls",
+      "ageAtMoveIn": "Painted before move-in",
+      "rating": null,
+      "note": "Not checked, boxes in the way"
+    },
+    {
+      "itemId": "23",
+      "room": "Bedroom",
+      "name": "Window",
+      "ageAtMoveIn": "9 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "24",
+      "room": "Laundry closet",
+      "name": "Washer and dryer",
+      "ageAtMoveIn": "4 years",
+      "rating": 5,
+      "note": "Clean and working"
+    },
+    {
+      "itemId": "25",
+      "room": "Balcony",
+      "name": "Railing",
+      "ageAtMoveIn": "9 years",
+      "rating": 4,
+      "note": ""
+    },
+    {
+      "itemId": "26",
+      "room": "Balcony",
+      "name": "Floor",
+      "ageAtMoveIn": "9 years",
+      "rating": 4,
+      "note": "Small crack by the door"
+    }
+  ]
+}
