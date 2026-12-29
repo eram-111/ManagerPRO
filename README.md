@@ -59,11 +59,13 @@ git remote add origin YOUR_REPOSITORY_URL
 git push -u origin main
 ```
 
-Each contributor should use an anonymous local Git identity for this project **before committing**. Local config is not copied by cloning.
+Each contributor should use their own GitHub handle and the exact noreply address from [GitHub email settings](https://github.com/settings/emails). This lets GitHub credit commits without publishing a school or personal email. Local settings do not transfer when you clone. Check the effective identity before committing.
 
 ```sh
-git config --local user.name "Inspection Team"
-git config --local user.email "inspection-team@example.invalid"
+git var GIT_AUTHOR_IDENT
+git var GIT_COMMITTER_IDENT
 ```
+
+If either identity is wrong, [set your commit email for this repository](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address) and use `git config --local user.name` with your handle. Check that your public profile and work do not reveal your name, school or employer.
 
 One teammate can begin M1 while the other starts B1. Additional agents can claim B2, B3, B4, R1 or Q1 against the shared examples. Do not commit credentials, actual tenant records or identifying photos.

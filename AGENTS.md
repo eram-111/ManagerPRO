@@ -4,7 +4,7 @@ Read README.md, the relevant portion of PLAN.md and the shared contract. Respect
 
 ## Claim one task on a shared remote
 
-Use a separate clone or worktree per agent. Set a generic Git author locally before making commits. Use an anonymous role or alias in handoffs. The examples below assume the owners have connected an origin remote. Only run remote operations when authorized.
+Use a separate clone or worktree per agent. Preserve the contributor's Git identity. Never substitute a shared author or placeholder email. For privacy, use the contributor's own GitHub handle and GitHub-provided noreply address as described in README.md. Use a role or alias in handoffs. Only run remote operations when authorized.
 
 1. Fetch with `git fetch origin --prune`. Read [TASKS.md](TASKS.md), `handoffs/<ID>.md` on origin/main and any `origin/work/<ID>` branch. A missing main-branch handoff does not mean a task is free.
 2. For an open task, create `git switch -c work/M1 --no-track origin/main`, substituting your ID. Copy [the template](handoffs/TEMPLATE.md) to `handoffs/M1.md`. Record owner alias, status, exact files and next step. Commit just the claim locally.
