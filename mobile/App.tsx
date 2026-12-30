@@ -23,7 +23,7 @@ import {
   createReport, reportBlocker, shortDate,
 } from './data';
 import { CaptureStep, ManualItem } from './Inspection';
-import { Photo, previewUri, releasePreview } from './media';
+import { Photo, PhotoError, previewUri, releasePreview } from './media';
 import Review from './Review';
 import { buildReviewModel, markReviewNotInspected, setReviewNote, setReviewRating } from './review';
 import { fonts, palette, shadowCard, shadowFrame, ui } from './theme';
@@ -559,7 +559,7 @@ function InspectionFlow({ app, unit, initial, exit, contact }: {
     setSaving(true);
     setIssue('');
     job().catch(err => {
-      if (mounted.current) setIssue(err instanceof Error && err.message.startsWith('Saved locally')
+      if (mounted.current) setIssue(err instanceof PhotoError || (err instanceof Error && err.message.startsWith('Saved locally'))
         ? err.message : 'Check the latest edits and retry. Your draft stays on this device.');
     }).finally(() => { busy.current = false; if (mounted.current) setSaving(false); });
   }
@@ -719,14 +719,16 @@ function InspectionFlow({ app, unit, initial, exit, contact }: {
                     : 'note' in value ? setReviewNote(draft, itemId, value.note)
                     : markReviewNotInspected(draft, itemId))}>
                   {photo && <ReviewPhoto photo={photo} />}
-                  {!review && <Action label={photo ? 'Retake photo' : 'Attach photo'} run={() => run(async () => {
-                    const next = await pickPhoto({ kind: 'move_in', owner: { unitId: unit.unitId,
-                      inspectionId: id, tenancyId: saved.tenancyId }, itemId, room: name, observationDate: unit.moveInDate });
-                    if (!next || current.current !== draft) return;
-                    change({ ...draft, photos: [...draft.photos?.filter(p => p !== photo) ?? [], next],
-                      observations: draft.observations.map(row => row.itemId === itemId ? { ...row,
-                        mediaIds: [...row.mediaIds.filter(k => k !== photo?.mediaId), next.mediaId] } : row) });
-                  })} />}
+                  {!review && [true, false].map(camera => <Action key={String(camera)}
+                    label={camera ? (photo ? 'Retake photo' : 'Take photo') : (photo ? 'Replace photo' : 'Attach photo')}
+                    run={() => run(async () => {
+                      const next = await pickPhoto({ kind: 'move_in', owner: { unitId: unit.unitId,
+                        inspectionId: id, tenancyId: saved.tenancyId }, itemId, room: name, observationDate: unit.moveInDate }, camera, id);
+                      if (!next || current.current !== draft) return;
+                      change({ ...draft, photos: [...draft.photos?.filter(p => p !== photo) ?? [], next],
+                        observations: draft.observations.map(row => row.itemId === itemId ? { ...row,
+                          mediaIds: [...row.mediaIds.filter(k => k !== photo?.mediaId), next.mediaId] } : row) });
+                    })} />)}
                 </ManualItem>;
               })}
             </View>)}

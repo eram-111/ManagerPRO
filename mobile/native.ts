@@ -21,7 +21,7 @@ export async function deviceStores() {
     binaryStore: new NativeFileBinaryStore({
       async writeBytes(name, bytes) {
         const target = file(name);
-        target.create();
+        target.create({ overwrite: true });
         target.write(bytes);
       },
       async readBytes(name) {
@@ -41,6 +41,12 @@ export function listenNetwork(change: (connected: boolean) => void) {
 export async function readUri(uri: string) {
   return new File(uri).arrayBuffer();
 }
+
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false,
+  }),
+});
 
 export const alerts = expoMoveAlerts(Notifications);
 

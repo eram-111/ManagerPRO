@@ -3,7 +3,7 @@ import {
   AppState, BackHandler, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { randomUUID } from 'expo-crypto';
-import * as Picker from 'expo-image-picker';
+import { pickImage } from './picker';
 import Feather from '@expo/vector-icons/Feather';
 import { apiOrigin, shortDate, Task, Unit } from './data';
 import { alerts, deviceStores, enableAlerts, listenAlerts, listenNetwork, readUri, settings } from './native';
@@ -617,11 +617,11 @@ export function ReplyPanel({ app, route, back }: {
   </>;
 }
 
-export async function pickPhoto(target: Parameters<typeof describePhoto>[0]) {
-  const result = await Picker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 1 });
-  if (result.canceled) return null;
-  const bytes = await readUri(result.assets[0].uri);
-  const photo = await describePhoto(target, bytes, false);
+export async function pickPhoto(target: Parameters<typeof describePhoto>[0], camera = false, scope = 'mail') {
+  const uri = await pickImage(target, camera, scope);
+  if (!uri) return null;
+  const bytes = await readUri(uri);
+  const photo = await describePhoto(target, bytes, camera);
   await storePhoto(photo, bytes);
   return photo;
 }

@@ -186,14 +186,18 @@ export async function storePhoto(photo: Photo, bytes: ArrayBuffer) {
   if (web()) await browserBytes(photo.mediaId, bytes);
   else {
     const file = nativeFile(photo);
-    file.create();
+    file.create({ overwrite: true });
     file.write(new Uint8Array(bytes));
     if (file.size !== bytes.byteLength) throw new PhotoError('Incomplete photo.');
   }
 }
 
 export async function previewUri(photo: Photo) {
-  if (!web()) return nativeFile(photo).uri;
+  if (!web()) {
+    const file = nativeFile(photo);
+    if (!file.exists || file.size !== photo.sizeBytes) throw new PhotoError('Local photo missing.');
+    return file.uri;
+  }
   const bytes = await browserBytes(photo.mediaId);
   return URL.createObjectURL(new Blob([bytes], { type: photo.contentType }));
 }

@@ -657,7 +657,7 @@ export async function storeVoiceBytes(clip: VoiceClip, bytes: ArrayBuffer): Prom
     return;
   }
   const file = nativeVoiceFile(clip.mediaId);
-  file.create();
+  file.create({ overwrite: true });
   file.write(new Uint8Array(bytes));
   if (file.size !== bytes.byteLength) {
     throw new VoiceError('Incomplete local voice file.');

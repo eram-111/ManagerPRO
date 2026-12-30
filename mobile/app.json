@@ -23,7 +23,11 @@
       "expo-sqlite",
       "expo-notifications"
     ],
+    "android": {
+      "package": "invalid.managerpro.inspections"
+    },
     "ios": {
+      "bundleIdentifier": "invalid.managerpro.inspections",
       "supportsTablet": true
     }
   }

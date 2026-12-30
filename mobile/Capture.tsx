@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Image, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { requireOptionalNativeModule } from 'expo';
+import { pickImage } from './picker';
 import { File as DeviceFile } from 'expo-file-system';
 import Feather from '@expo/vector-icons/Feather';
 import type { Item, Unit } from './data';
@@ -18,13 +18,6 @@ type Props = {
   saveFailed: boolean;
 };
 
-type PickerResult = { canceled: boolean; assets: { uri: string }[] | null };
-type Picker = {
-  requestCameraPermissionsAsync(): Promise<{ granted: boolean }>;
-  launchCameraAsync(options: { mediaTypes: string[] }): Promise<PickerResult>;
-  launchImageLibraryAsync(options: { mediaTypes: string[] }): Promise<PickerResult>;
-};
-
 function browserPick(camera: boolean): Promise<File | null> {
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
@@ -36,23 +29,6 @@ function browserPick(camera: boolean): Promise<File | null> {
     input.onerror = () => reject(new Error('Photo picker unavailable.'));
     input.click();
   });
-}
-
-async function pick(camera: boolean): Promise<File | DeviceFile | null> {
-  if (Platform.OS === 'web') return browserPick(camera);
-  const picker = requireOptionalNativeModule<Picker>('ExponentImagePicker');
-  if (!picker) {
-    if (camera) throw new PhotoError('Camera unavailable in this build. Attach a photo or continue manually.');
-    const files = await DeviceFile.pickFileAsync(undefined, 'image/*');
-    const first = Array.isArray(files) ? files[0] : files;
-    return first ? new DeviceFile(first.uri) : null;
-  }
-  if (camera && !(await picker.requestCameraPermissionsAsync()).granted) {
-    throw new Error('Camera permission denied. Attach a photo or continue manually.');
-  }
-  const options = { mediaTypes: ['images'] };
-  const result = camera ? await picker.launchCameraAsync(options) : await picker.launchImageLibraryAsync(options);
-  return result.canceled || !result.assets?.length ? null : new DeviceFile(result.assets[0].uri);
 }
 
 async function checkPreview(file: File | DeviceFile, bytes: ArrayBuffer, type: string) {
@@ -118,7 +94,8 @@ function Editor({ unit, item, draft, change, saveFailed, target, close }: Props 
     setMessage('');
     setPicking(true);
     try {
-      const file = await pick(camera);
+      const uri = Platform.OS === 'web' ? null : await pickImage(target, camera, draft.inspectionId);
+      const file = Platform.OS === 'web' ? await browserPick(camera) : uri ? new DeviceFile(uri) : null;
       if (!file || !active.current) return;
       if (file.size) checkSize(file.size);
       const bytes = await file.arrayBuffer();
