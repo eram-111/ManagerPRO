@@ -210,6 +210,7 @@ class FakeSyncServer {
 
       finishInspection: async (inspectionId: string, payload: Record<string, unknown>) => {
         assert.equal('clientWorkOrderId' in payload, false, 'P1 rejects unknown finish fields');
+        assert.equal('localStage' in payload || 'localTaskId' in payload, false);
         this.requestLog.push(`POST /v1/inspections/${inspectionId}/finish`);
         const opId = String(payload.operationId);
         const hash = JSON.stringify(payload);
@@ -592,6 +593,75 @@ test('HTTP 409 conflict pauses push without losing local draft and supports both
   assert.equal(accepted?.revision, 4);
   assert.equal(accepted?.dirty, false);
   assert.equal(accepted?.observations.find(o => o.itemId === '2')?.note, 'Desk authoritative rev 4');
+});
+
+async function conflictingFinish(conflictOn: 'draft' | 'finish') {
+  const repo = new LocalRepository({
+    stateStore: new MemoryStateStore(),
+    binaryStore: new MemoryBinaryStore(),
+  });
+  await repo.seedFromPortfolio(snapshot, { [sample.unitId]: sample.items });
+  const server = new FakeSyncServer();
+  const transport = server.toTransport();
+  const engine = new SyncEngine({ repo, transport, online: true });
+  const { inspectionId } = await repo.openInspectionDraft({ unitId: sample.unitId, kind: 'move_out' });
+  const { inspection } = await repo.saveInspectionEdit({
+    inspectionId, step: 'repairs',
+    observations: sample.items.map(({ itemId }) => ({
+      itemId, state: 'rated', rating: 4, note: 'Phone',
+    })),
+  });
+  if (conflictOn === 'finish') await engine.syncNow('manual');
+  server.inspections.set(inspectionId, {
+    ...inspection, revision: 2,
+    observations: inspection.observations.map(obs => ({ ...obs, note: 'Desk' })),
+  });
+  await repo.queueFinishInspection({ inspectionId, selectedItemIds: ['3'] });
+  return { repo, server, transport, engine, inspectionId };
+}
+
+test('accepting the desk draft cancels the dependent finish and its provisional order and restores Home', async () => {
+  for (const step of ['draft', 'finish'] as const) {
+    const { repo, engine, server, inspectionId } = await conflictingFinish(step);
+    const result = await engine.syncNow('manual');
+    assert.equal(result.push.conflicts.length, 1);
+    await engine.reconcileConflict(result.push.conflicts[0], 'accept_server', { syncAfter: true });
+    const draft = await repo.getInspection(inspectionId);
+    assert.equal(draft?.status, 'draft');
+    assert.equal(draft?.dirty, false);
+    assert.equal(draft?.observations[0].note, 'Desk');
+    assert.equal((await repo.listOutbox()).length, 0);
+    assert.equal((await repo.listWorkOrders()).length, 0);
+    const unit = await repo.getUnit(sample.unitId);
+    assert.equal(unit?.stage, 'Move-out due');
+    assert.equal(unit?.tasks[0].status, 'Open');
+    assert.equal(server.d6Exports.size, 0);
+  }
+});
+
+test('a failed conflict refresh leaves the finish recoverable until a matching snapshot arrives', async () => {
+  const { repo, engine, transport, inspectionId } = await conflictingFinish('finish');
+  const getInspection = transport.getInspection;
+  transport.getInspection = async () => null;
+  const result = await engine.syncNow('manual');
+  const opId = result.push.conflicts[0];
+  await assert.rejects(engine.reconcileConflict(opId, 'accept_server'), /server draft/);
+  assert.equal((await repo.listOutbox(['conflict'])).length, 1);
+  assert.equal((await repo.listWorkOrders()).length, 1);
+  transport.getInspection = getInspection;
+  await engine.reconcileConflict(opId, 'accept_server');
+  assert.equal((await repo.getInspection(inspectionId))?.observations[0].note, 'Desk');
+});
+
+test('keeping the phone copy after a finish conflict saves its ratings before retrying completion', async () => {
+  const { repo, server, engine, inspectionId } = await conflictingFinish('finish');
+  const result = await engine.syncNow('manual');
+  await engine.reconcileConflict(result.push.conflicts[0], 'keep_local', { syncAfter: true });
+  const saved = server.inspections.get(inspectionId)!;
+  assert.equal((saved.observations as { note: string }[])[0].note, 'Phone');
+  assert.equal(saved.revision, 3);
+  assert.equal(server.d6Exports.get(inspectionId), 1);
+  assert.equal((await repo.listOutbox()).length, 0);
 });
 
 test('paginated pull applies deletions, reschedules, replies, cursor reset, and prefetches active evidence', async () => {

@@ -1150,7 +1150,8 @@ def record_media_change(
     inspection_id = _validate_opaque_id(owner.get("inspectionId"), field="owner.inspectionId")
     assert unit_id is not None and tenancy_id is not None and inspection_id is not None
     digest = receipt.get("sha256")
-    if not isinstance(digest, str) or len(digest) != 64:
+    if (not isinstance(digest, str) or len(digest) != 64
+            or any(ch not in "0123456789abcdefABCDEF" for ch in digest)):
         raise SyncError("Media receipt requires a 64-char sha256 digest", status=422, field="sha256")
     size_bytes = receipt.get("sizeBytes")
     if type(size_bytes) is not int or size_bytes <= 0:
@@ -1160,7 +1161,11 @@ def record_media_change(
         raise SyncError("Media receipt itemIds must be a list", status=422, field="itemIds")
     valid_item_ids = [_validate_opaque_id(item_id, field="itemIds") for item_id in raw_item_ids]
 
-    resolved_op = operation_id or f"media:upsert:{media_id}:{digest[:16]}"
+    resolved_op = operation_id
+    if resolved_op is None:
+        resolved_op = f"media:upsert:{media_id}:{digest[:16]}"
+        if len(resolved_op) > MAX_ID_LEN:
+            resolved_op = f"media:upsert:{sha256(resolved_op.encode('utf-8')).hexdigest()}"
     payload = {
         "mediaId": media_id,
         "verified": True,

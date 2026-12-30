@@ -801,8 +801,8 @@ export class SyncEngine {
     }
 
     if (op.kind === 'inspection_finish') {
-      // The temporary order ID is only for mapping local drafts after P1 assigns its ID.
-      const { clientWorkOrderId, ...request } = op.payload;
+      // Keep provisional identifiers and rollback state on this device.
+      const { clientWorkOrderId, localStage, localTaskId, ...request } = op.payload;
       const finished = await this.transport.finishInspection(op.entityId, request);
       if (finished.inspectionId !== op.entityId ||
           (clientWorkOrderId && (typeof finished.workOrderId !== 'string' || !finished.workOrderId))) {
@@ -929,7 +929,10 @@ export class SyncEngine {
     resolution: 'keep_local' | 'accept_server',
     options?: { syncAfter?: boolean },
   ): Promise<{ resolved: boolean; syncResult?: SyncRunResult }> {
-    const outcome = await this.repo.reconcileConflict(operationId, resolution);
+    const op = (await this.repo.listOutbox(['conflict'])).find(item => item.operationId === operationId);
+    const refreshedDraft = this.online && op && !op.conflict?.serverPayload
+      ? (await this.fetchConflictSnapshot(op)).payload : undefined;
+    const outcome = await this.repo.reconcileConflict(operationId, resolution, refreshedDraft);
     await this.emitStatus();
     if (options?.syncAfter && this.online) {
       const syncResult = await this.syncNow('manual');

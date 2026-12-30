@@ -2780,13 +2780,13 @@ export class LocalRepository {
 
       // Resolve the open inspection task locally so Home & reminders stay consistent offline.
       const unit = state.units[ins.unitId];
+      const localStage = unit?.stage;
+      let localTaskId: string | undefined;
       if (unit && !unit.deleted) {
         const targetKind = ins.kind === 'move_out' ? 'Move-out' : 'Move-in';
         for (const task of unit.tasks) {
-          if (
-            (input.taskId && task.taskId === input.taskId) ||
-            (!input.taskId && task.kind === targetKind && task.status === 'Open')
-          ) {
+          if (task.kind === targetKind && task.status === 'Open' && (!input.taskId || task.taskId === input.taskId)) {
+            localTaskId = task.taskId;
             task.status = 'Completed';
             break;
           }
@@ -2807,6 +2807,9 @@ export class LocalRepository {
       if (input.completionDate) payload.completionDate = input.completionDate;
       if (input.dueDate !== undefined) payload.dueDate = input.dueDate;
       if (workOrder) payload.clientWorkOrderId = workOrder.workOrderId;
+      // Persist just enough to undo an optimistic finish after a conflict.
+      if (localStage !== undefined) payload.localStage = localStage;
+      if (localTaskId) payload.localTaskId = localTaskId;
 
       const operation = this.enqueue(state, {
         operationId: opId,
@@ -3280,12 +3283,13 @@ export class LocalRepository {
    * Explicitly reconcile a conflicted operation (single-manager flow).
    * - ``keep_local``: mints a fresh operationId rebased onto ``serverRevision``
    *   so local edits are preserved and retried cleanly.
-   * - ``accept_server``: discards the conflicted op and applies ``serverPayload``
-   *   to local storage.
+   * - ``accept_server``: replaces the local inspection and its dependent writes
+   *   with the authoritative draft, including when the finish itself conflicted.
    */
   async reconcileConflict(
     operationId: string,
     resolution: 'keep_local' | 'accept_server',
+    refreshedDraft?: Record<string, unknown> | null,
   ): Promise<{ resolved: boolean; nextOperation?: OutboxOperation }> {
     return this.mutate(state => {
       const idx = state.outbox.findIndex(item => item.operationId === operationId);
@@ -3297,11 +3301,42 @@ export class LocalRepository {
         throw new StorageError('Operation is not in conflict state.', 'NOT_IN_CONFLICT');
       }
       const ts = this.timestamp();
+      const isInspection = op.kind === 'inspection_upsert' || op.kind === 'inspection_finish';
+      const serverPayload = refreshedDraft ?? op.conflict.serverPayload;
+      const serverRev = typeof refreshedDraft?.revision === 'number'
+        ? refreshedDraft.revision : op.conflict.serverRevision;
+      if (isInspection && (!serverPayload || serverPayload.inspectionId !== op.entityId ||
+          serverPayload.unitId !== op.unitId || !Array.isArray(serverPayload.observations) ||
+          serverRev === null || serverPayload.revision !== serverRev ||
+          serverRev < (state.inspections[op.entityId]?.revision ?? 0))) {
+        throw new StorageError('Refresh the server draft before resolving this conflict.', 'MISSING_SNAPSHOT');
+      }
 
       if (resolution === 'keep_local') {
-        const serverRev = op.conflict.serverRevision;
         const freshOpId = this.genId('op-rebased');
         const nextBase = serverRev !== null ? serverRev : (op.baseRevision ?? 0);
+        if (op.kind === 'inspection_finish') {
+          // A finish contains selections only. Reusing them against the desk's
+          // revision would silently confirm someone else's observations.
+          const ins = state.inspections[op.entityId];
+          ins.revision = nextBase;
+          state.outbox.splice(idx, 1);
+          const put = this.enqueue(state, {
+            kind: 'inspection_upsert', entityType: 'inspection', entityId: op.entityId,
+            unitId: op.unitId, operationId: freshOpId, baseRevision: nextBase,
+            payload: this.buildInspectionPutPayload(ins, freshOpId, nextBase),
+            mediaDependencies: this.unverifiedMediaDeps(state, ins.observations.flatMap(obs => obs.mediaIds)),
+          });
+          const finishId = this.genId('op-finish');
+          this.enqueue(state, {
+            kind: op.kind, entityType: op.entityType, entityId: op.entityId,
+            unitId: op.unitId, operationId: finishId, baseRevision: nextBase,
+            payload: { ...op.payload, operationId: finishId, revision: nextBase },
+            mediaDependencies: op.mediaDependencies,
+          });
+          state.lastSyncError = null;
+          return { resolved: true, nextOperation: clone(put) };
+        }
         let nextPayload: Record<string, unknown> = {
           ...op.payload,
           operationId: freshOpId,
@@ -3335,25 +3370,44 @@ export class LocalRepository {
       }
 
       // accept_server
-      const serverPayload = op.conflict.serverPayload;
-      state.outbox.splice(idx, 1);
+      if (isInspection) {
+        const finish = state.outbox.find(other =>
+          other.kind === 'inspection_finish' && other.entityId === op.entityId);
+        if (finish) {
+          const { clientWorkOrderId, localStage, localTaskId } = finish.payload;
+          if (typeof clientWorkOrderId === 'string' &&
+              state.workOrders[clientWorkOrderId]?.inspectionId === op.entityId) {
+            delete state.workOrders[clientWorkOrderId];
+          }
+          const unit = op.unitId && state.units[op.unitId];
+          if (unit && !unit.deleted) {
+            if (typeof localStage === 'string') unit.stage = localStage;
+            const task = unit.tasks.find(item => item.taskId === localTaskId);
+            if (task?.status === 'Completed') task.status = 'Open';
+            unit.updatedAt = ts;
+          }
+        }
+        state.outbox = state.outbox.filter(other => other.entityId !== op.entityId ||
+          (other.kind !== 'inspection_upsert' && other.kind !== 'inspection_finish'));
+      } else {
+        state.outbox.splice(idx, 1);
+      }
       if (serverPayload) {
         this.applyUpsertToState(state, {
           cursor: state.syncCursor,
           operationId: `reconcile:${operationId}`,
-          entityType: op.entityType,
+          entityType: isInspection ? 'inspection' : op.entityType,
           entityId: op.entityId,
           unitId: op.unitId,
           action: 'upsert',
-          revision: op.conflict.serverRevision,
+          revision: serverRev,
           occurredAt: ts,
           payload: serverPayload,
         });
       }
-      if (op.entityType === 'inspection' && state.inspections[op.entityId]) {
-        state.inspections[op.entityId].dirty = state.outbox.some(
-          other => other.entityType === 'inspection' && other.entityId === op.entityId,
-        );
+      if (isInspection) {
+        state.inspections[op.entityId].status = 'draft';
+        state.inspections[op.entityId].localRevision += 1;
       }
       state.lastSyncError = null;
       return { resolved: true };

@@ -398,6 +398,21 @@ class SyncServerTests(unittest.TestCase):
         finally:
             db.close()
 
+    def test_media_bridge_accepts_maximum_id_and_rejects_invalid_digest(self):
+        db = _connect()
+        self.addCleanup(db.close)
+        receipt = {
+            "mediaId": "a" * sync.MAX_ID_LEN, "verified": True,
+            "owner": {"unitId": "U", "tenancyId": "T", "inspectionId": "I"},
+            "sizeBytes": 5, "sha256": sha256(b"photo").hexdigest(),
+        }
+        first = sync.record_media_change(db, receipt)
+        self.assertEqual(first["entityId"], receipt["mediaId"])
+        self.assertEqual(sync.record_media_change(db, receipt)["cursor"], first["cursor"])
+        with self.assertRaises(sync.SyncError) as caught:
+            sync.record_media_change(db, {**receipt, "mediaId": "other", "sha256": "z" * 64})
+        self.assertEqual(caught.exception.field, "sha256")
+
     def test_bridges_for_b1_b4_p1_and_p2(self):
         db = _connect()
         try:
