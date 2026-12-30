@@ -10,7 +10,7 @@ require(web);
 const native = require.resolve('react-native');
 const previous = require.cache[native];
 require.cache[native] = require.cache[web];
-const { default: Thread, parseCents, reviewedEdits, matchesReply }: typeof import('./Thread') = require('./Thread');
+const { default: Thread, parseCents, reviewedEdits, matchesReply, matchesReceipt, waitForResponse }: typeof import('./Thread') = require('./Thread');
 if (previous) require.cache[native] = previous;
 else delete require.cache[native];
 
@@ -84,4 +84,48 @@ test('renders the linked reply as text and gates analysis offline or on sent mai
   const online = renderToStaticMarkup(<Thread {...props} online />);
   assert.doesNotMatch(online, /aria-disabled="true"/);
   assert.match(online, /UNREAD/);
+});
+
+test('times out a stalled request and ignores a late response', async () => {
+  let finish!: (value: string) => void;
+  const stalled = new Promise<string>(resolve => { finish = resolve; });
+  const result = waitForResponse(stalled, 5);
+  await assert.rejects(result, /timed out/);
+  finish('late');
+  assert.equal(await waitForResponse(Promise.resolve('retry')), 'retry');
+  await assert.rejects(result, /timed out/);
+});
+
+test('requires the proposed amount to agree with the exact quoted CAD price', () => {
+  for (const excerpt of [
+    'Item 18 CAD 1,000.10', 'Item 18: $1000.1 CAD', 'Item 18: C$1000.10',
+    'Estimated CAD $1,000.10 for item 18.', 'CAD 1000.10 for item 18',
+  ]) {
+    const body = 'Updated quote\u2028' + excerpt;
+    const check = (amountCents: number) => matchesReply(thread, { ...message, body }, {
+      ...analysis, suggestions: [{ itemId: '18', amountCents, excerpt }], separate: [],
+    });
+    assert.equal(check(100010), true, excerpt);
+    assert.equal(check(1800), false, excerpt);
+    assert.equal(check(100011), false, excerpt);
+  }
+  for (const excerpt of ['Trim: USD 31.01', 'Trim: CAD 31.01 to 49', 'Trim: $31.01']) {
+    assert.equal(matchesReply(thread, { ...message, body: excerpt }, {
+      ...analysis, suggestions: [{ ...analysis.suggestions[0], excerpt }], separate: [],
+    }), false);
+  }
+});
+
+test('a save response must preserve every untouched line, its identity and the order status', () => {
+  const edits = [{ itemId: '4', amountCents: 0 }];
+  const [trim, tap] = thread.lines;
+  const saved = { ...tap, estimateCents: 0 };
+  const valid = { ...thread, revision: 4, lines: [saved, trim] };
+  assert.ok(matchesReceipt(thread, edits, valid));
+  assert.ok(matchesReceipt({ ...thread, status: 'Awaiting estimate' }, edits, valid));
+  for (const bad of [
+    { threadId: 'another' }, { unitId: 'another' }, { workOrderId: 'another' }, { revision: 3 },
+    { status: 'Completed' }, { lines: [saved] }, { lines: [saved, saved] }, { lines: [trim, tap] },
+    { lines: [saved, { ...trim, estimateCents: 0 }] }, { lines: [trim, { ...saved, room: 'Hall' }] },
+  ]) assert.equal(matchesReceipt(thread, edits, { ...valid, ...bad }), false);
 });

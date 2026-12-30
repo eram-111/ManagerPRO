@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ink, line, teal, ui } from './theme';
 
@@ -79,16 +79,65 @@ export function reviewedEdits(lines: Line[], drafts: Drafts): EstimateRequest['e
   return edits;
 }
 
+// A missing acknowledgement must release the controls. Retrying a save reuses
+// its operation ID because the server may already have committed the request.
+export async function waitForResponse<T>(request: Promise<T>, timeoutMs = 20_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      request,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Response timed out')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function matchesReceipt(order: EstimateReceipt, edits: EstimateRequest['edits'], result: EstimateReceipt) {
+  if (result.threadId !== order.threadId || result.workOrderId !== order.workOrderId ||
+      result.unitId !== order.unitId || result.revision !== order.revision + 1 ||
+      !Array.isArray(result.lines) || result.lines.length !== order.lines.length) return false;
+  const expected = new Map(order.lines.map(line => [line.itemId, line.estimateCents]));
+  for (const edit of edits) {
+    if (!expected.has(edit.itemId)) return false;
+    expected.set(edit.itemId, edit.amountCents);
+  }
+  const received = new Map(result.lines.map(line => [line.itemId, line]));
+  const quoted = [...expected.values()].some(amount => amount !== null);
+  const status = order.status === 'Awaiting estimate' && quoted ? 'Estimate received' : order.status;
+  return result.status === status && order.lines.every(({ itemId, room, name }) => {
+    const line = received.get(itemId);
+    return line?.room === room && line.name === name && line.estimateCents === expected.get(itemId);
+  });
+}
+
+// Independently check the amount shown on the action against the exact price
+// in the excerpt. The server also rechecks the item and source on acceptance.
+const numeric = String.raw`(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,14})(?:\.[0-9]{1,2})?`;
+const price = String.raw`(?:(?:CAD(?:\s*\$)?|CA?\$)\s*(${numeric})|\$?(${numeric})\s*CAD)`;
+const leadingPrice = new RegExp(String.raw`^(?:estimated?\s+)?${price}\s+for\s+`, 'i');
+const trailingPrice = new RegExp(String.raw`(?:^|[:–—\s])${price}\.?$`, 'i');
+
+function quotedCents(excerpt: string) {
+  const text = excerpt.trim();
+  const match = leadingPrice.exec(text) ?? trailingPrice.exec(text);
+  if (!match) return undefined;
+  return parseCents((match[1] ?? match[2]).replace(/,/g, ''));
+}
+
 export function matchesReply(order: EstimateReceipt, message: Message, result: EstimateAnalysis) {
   if (result.threadId !== order.threadId || result.revision !== order.revision ||
       message.direction !== 'inbound' || result.replyId !== message.messageId ||
       !Array.isArray(result.suggestions) || !Array.isArray(result.separate)) return false;
   const items = new Set(order.lines.map(l => l.itemId));
-  const excerpts = new Set(message.body.split(/\r\n?|\n/));
+  const excerpts = new Set(message.body.split(/[\r\n\u0085\u2028\u2029]/));
   return result.suggestions.every(s => items.delete(s.itemId)) &&
     result.separate.every(s => s.kind === 'tax' || s.kind === 'unallocated') &&
     [...result.suggestions, ...result.separate].every(s =>
-      Number.isSafeInteger(s.amountCents) && s.amountCents >= 0 && !!s.excerpt && excerpts.has(s.excerpt));
+      Number.isSafeInteger(s.amountCents) && s.amountCents >= 0 && excerpts.has(s.excerpt) &&
+      quotedCents(s.excerpt) === s.amountCents);
 }
 
 function Button({ title, label, onPress, disabled, primary }: {
@@ -104,15 +153,18 @@ function Button({ title, label, onPress, disabled, primary }: {
 
 // A different conversation remounts all editor state, including in-flight requests.
 export default function Thread(props: ThreadProps) {
-  return <Conversation key={props.thread.threadId} {...props} />;
+  const { unitId, workOrderId, threadId } = props.thread;
+  return <Conversation key={JSON.stringify([unitId, workOrderId, threadId])} {...props} />;
 }
 
 function Conversation({ thread, initialReplyId, online, onAnalyze, onSave, newOperationId, onBack }: ThreadProps) {
   const [saved, setSaved] = useState<EstimateReceipt>();
   const order = saved && saved.revision > thread.revision ? saved : thread;
+  const current = useRef(order);
+  useLayoutEffect(() => { current.current = order; }, [order]);
   const [reviewing, setReviewing] = useState(false);
-  const [drafts, setDrafts] = useState<Drafts>(new Map());
-  const [baseRevision, setBaseRevision] = useState<number>();
+  const [editor, setEditor] = useState<{ drafts: Drafts; revision: number }>({ drafts: new Map(), revision: order.revision });
+  const { drafts } = editor;
   const [analysis, setAnalysis] = useState<EstimateAnalysis>();
   const [pending, setPending] = useState<'analyze' | 'save'>();
   const [error, setError] = useState('');
@@ -121,7 +173,7 @@ function Conversation({ thread, initialReplyId, online, onAnalyze, onSave, newOp
   const retry = useRef<EstimateRequest | null>(null);
   const edits = reviewedEdits(order.lines, drafts);
   const dirty = edits === undefined || edits.length > 0;
-  const conflict = baseRevision !== undefined && baseRevision !== order.revision;
+  const conflict = drafts.size > 0 && editor.revision !== order.revision;
   const editable = thread.editable && !conflict && !pending;
   const proposals = analysis?.revision === order.revision ? analysis : undefined;
   const messages = [...thread.messages].reverse();
@@ -131,8 +183,13 @@ function Conversation({ thread, initialReplyId, online, onAnalyze, onSave, newOp
   function change(itemId: string, draft: Draft) {
     if (lock.current || !editable) return;
     retry.current = null;
-    setBaseRevision(order.revision);
-    setDrafts(previous => new Map(previous).set(itemId, draft));
+    const savedAmount = order.lines.find(line => line.itemId === itemId)?.estimateCents;
+    setEditor(previous => {
+      const next = new Map(previous.drafts);
+      if (decimal(savedAmount ?? null) === draft.text) next.delete(itemId);
+      else next.set(itemId, draft);
+      return { drafts: next, revision: order.revision };
+    });
     setDiscarding(false);
     setError('');
   }
@@ -144,8 +201,8 @@ function Conversation({ thread, initialReplyId, online, onAnalyze, onSave, newOp
     setError('');
     setAnalysis(undefined);
     try {
-      const result = await onAnalyze(order.threadId, message.messageId);
-      if (!matchesReply(order, message, result)) throw new Error();
+      const result = await waitForResponse(onAnalyze(order.threadId, message.messageId));
+      if (!matchesReply(current.current, message, result)) throw new Error();
       setAnalysis(result);
       setReviewing(true);
     } catch {
@@ -163,11 +220,12 @@ function Conversation({ thread, initialReplyId, online, onAnalyze, onSave, newOp
     setError('');
     try {
       retry.current ??= { operationId: newOperationId(), revision: order.revision, edits };
-      const result = await onSave(order.threadId, retry.current);
-      if (result.threadId !== order.threadId || result.workOrderId !== order.workOrderId ||
-          result.unitId !== order.unitId || result.revision !== order.revision + 1 ||
-          !edits.every(e => result.lines.some(l => l.itemId === e.itemId && l.estimateCents === e.amountCents))) {
-        throw new Error();
+      const result = await waitForResponse(onSave(order.threadId, retry.current));
+      if (!matchesReceipt(order, edits, result)) throw new Error();
+      if (current.current.revision > result.revision ||
+          (current.current.revision === result.revision && !matchesReceipt(order, edits, current.current))) {
+        setError('A newer order arrived during the save. Review the latest prices before discarding edits.');
+        return;
       }
       setSaved(result);
       setAnalysis(undefined);
@@ -182,8 +240,7 @@ function Conversation({ thread, initialReplyId, online, onAnalyze, onSave, newOp
 
   function clearDrafts() {
     retry.current = null;
-    setDrafts(new Map());
-    setBaseRevision(undefined);
+    setEditor({ drafts: new Map(), revision: order.revision });
     setDiscarding(false);
     setError('');
   }
@@ -210,7 +267,7 @@ function Conversation({ thread, initialReplyId, online, onAnalyze, onSave, newOp
       </View>
     </View>}
     {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-    {!online && <Text style={styles.notice}>You can edit here. Reconnect to analyze or save.</Text>}
+    {!online && <Text style={styles.notice}>{thread.editable ? 'You can edit here. Reconnect to analyze or save.' : 'Reconnect to analyze replies.'}</Text>}
     {reviewing ? <>
       <ScrollView key="estimates" contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets>
