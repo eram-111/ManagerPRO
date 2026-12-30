@@ -4,6 +4,7 @@ import {
   Text, TextInput, View,
 } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
+import Capture from './Capture';
 import type { Item, Unit } from './data';
 import { Draft, Edit, Observation, backStep, editItem, progress, scores, skipAI } from './drafts';
 import { ink, line, muted, teal, ui } from './theme';
@@ -18,10 +19,11 @@ type Props = {
 
 const conditions = ['Unsafe', 'Poor', 'Fair', 'Good', 'Excellent'];
 
-function ManualItem({ item, current, edit }: {
+function ManualItem({ item, current, edit, children }: {
   item: Item;
   current: Observation;
   edit: (value: Edit) => void;
+  children: React.ReactNode;
 }) {
   const note = useRef<TextInput>(null);
   const [needReason, setNeedReason] = useState(false);
@@ -63,6 +65,7 @@ function ManualItem({ item, current, edit }: {
         <Text style={styles.linkText}>Not inspected</Text>
       </Pressable>
     </>}
+    {children}
   </View>;
 }
 
@@ -145,7 +148,9 @@ export default function Inspection({ unit, draft, change, saveFailed, exit }: Pr
         <Text style={ui.body}>{room.remaining} of {room.rows.length} left in this room</Text>
         <Text style={ui.caption}>1 Unsafe · 2 Poor · 3 Fair · 4 Good · 5 Excellent</Text>
         {room.rows.map(({ item, current }) => <ManualItem key={item.itemId} item={item} current={current}
-          edit={value => change(editItem(draft, item.itemId, value))} />)}
+          edit={value => change(editItem(draft, item.itemId, value))}>
+          <Capture unit={unit} draft={draft} item={item} change={change} saveFailed={saveFailed} />
+        </ManualItem>)}
       </> : <>
         <Text style={ui.body}>{remaining ? (review ? 'Rate each remaining item to continue.'
           : 'Choose a room to enter ratings and notes.') : 'All items rated. You can still edit each room.'}</Text>
