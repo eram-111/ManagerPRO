@@ -98,6 +98,7 @@ export function inboxEntries(units: WorkUnit[], today: string, section: InboxSec
 // Structural subsets of P6 records keep the demo independent of the storage implementation.
 export type Reply = {
   replyId: string; threadId: string | null; unitId: string; taskId: string | null;
+  workOrderId?: string | null;
   contractorId: string | null; direction: string; subject: string | null;
   body: string; receivedAt: string; unread: boolean; deleted: boolean;
 };
@@ -238,9 +239,11 @@ function repair(order: Order): Task {
   };
 }
 
-function replyEvent(reply: Reply): WorkEvent {
-  const task = {
-    kind: 'Reply', taskId: reply.taskId ?? reply.replyId, description: reply.body,
+function replyEvent(reply: Reply, tasks: Map<string, Task>): WorkEvent {
+  // Seed quotes point to a task. Live replies point to its work order instead.
+  const id = reply.taskId ?? reply.workOrderId;
+  const task = (id ? tasks.get(id) : undefined) ?? {
+    kind: 'Reply', taskId: id ?? reply.replyId, description: reply.body,
     due: null, priority: 'Normal', itemId: null, status: 'Open',
   };
   return { id: 'reply:' + reply.replyId, section: 'Replies', task, reply,
@@ -279,7 +282,7 @@ export function liveWork(portfolio: Portfolio, orders: Order[], replies: Reply[]
     }
     for (const reply of replies) {
       if (reply.unitId === unit.unitId && !reply.deleted && reply.direction === 'inbound') {
-        events.push(replyEvent(reply));
+        events.push(replyEvent(reply, tasks));
       }
     }
     const latest = new Map<string, Task>();

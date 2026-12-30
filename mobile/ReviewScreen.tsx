@@ -298,7 +298,7 @@ function ReviewItemCard({
           return <Pressable
             key={score}
             accessibilityRole="radio"
-            accessibilityState={{ checked: selected }}
+            aria-checked={selected}
             accessibilityLabel={`${row.name} · ${score} ${CONDITION_NAMES[score]}`}
             onPress={() => {
               setReasonAlert(null);
@@ -468,7 +468,7 @@ function ReviewItemCard({
             return <Pressable
               key={label}
               accessibilityRole="radio"
-              accessibilityState={{ checked: active }}
+              aria-checked={active}
               accessibilityLabel={`${row.name} label · ${LABEL_TITLES[label]}`}
               onPress={() => onSelectLabel(label)}
               style={[
@@ -994,7 +994,7 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Suggest labels from notes"
-            accessibilityState={{ disabled: !canRequestD5, busy: requesting }}
+            aria-busy={requesting}
             disabled={!canRequestD5}
             onPress={handleRequestSuggestions}
             style={[styles.secondaryAction, !canRequestD5 && { opacity: 0.45 }]}
@@ -1031,7 +1031,7 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityState={{ expanded: !collapsed }}
+            aria-expanded={!collapsed}
             accessibilityLabel={`${group.room} section`}
             onPress={() => setCollapsedRooms(prev => ({ ...prev, [group.room]: !prev[group.room] }))}
             style={styles.roomHeader}
@@ -1122,7 +1122,7 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Save and next"
-          accessibilityState={{ disabled: !summary.canAdvance || advancing }}
+          aria-busy={advancing}
           disabled={!summary.canAdvance || advancing}
           onPress={handleAdvance}
           style={[ui.action, { flex: 1 }, (!summary.canAdvance || advancing) && { opacity: 0.4 }]}

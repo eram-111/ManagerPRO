@@ -894,7 +894,7 @@ export default function Contractors({
                   accessibilityLabel={editing ? 'Save changes' : 'Save contractor'}
                   onPress={saveForm}
                   disabled={saving}
-                  style={[styles.primaryButton, saving && styles.buttonDisabled]}
+                  style={[styles.primaryButton, styles.formSaveButton, saving && styles.buttonDisabled]}
                 >
                   <Text style={styles.primaryButtonText}>
                     {saving ? 'Saving…' : editing ? 'Save changes' : 'Save contractor'}
@@ -1064,6 +1064,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   actionRow: { flexDirection: 'row', gap: 10 },
+  formSaveButton: { flex: 1.5 },
   primaryButton: {
     flex: 1,
     minHeight: 48,
@@ -1100,8 +1101,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 10,
   },
-  primaryButtonText: { color: 'white', fontWeight: '700', fontSize: 15, textAlign: 'center' },
-  secondaryButtonText: { color: teal, fontWeight: '700', fontSize: 15, textAlign: 'center' },
+  primaryButtonText: { color: 'white', fontWeight: '700', fontSize: 15, flexShrink: 1, textAlign: 'center' },
+  secondaryButtonText: { color: teal, fontWeight: '700', fontSize: 15, flexShrink: 1, textAlign: 'center' },
   buttonDisabled: { opacity: 0.45 },
   manageRow: {
     flexDirection: 'row',

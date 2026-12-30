@@ -24,7 +24,7 @@ import {
 } from './data';
 import { CaptureStep, ManualItem } from './Inspection';
 import { Photo, PhotoError, previewUri, releasePreview } from './media';
-import Review from './Review';
+import Review from './ReviewScreen';
 import { buildReviewModel, markReviewNotInspected, setReviewNote, setReviewRating } from './review';
 import { fonts, palette, shadowCard, shadowFrame, ui } from './theme';
 import Inbox, { ReplyMode, ReplySort } from './Inbox';
@@ -47,7 +47,7 @@ function FilterRow({ reset, options, selection, change }: {
         key={name}
         accessibilityRole="checkbox"
         accessibilityLabel={name}
-        accessibilityState={{ checked: active }}
+        aria-checked={active}
         style={[styles.filterPill, active && styles.filterPillActive]}
         onPress={() => change(name === reset ? [] : toggleCategory(selection, name))}
       >
@@ -606,11 +606,14 @@ function InspectionFlow({ app, unit, initial, exit, contact }: {
     onSkipAI={!moveOut ? () => change({ ...current.current, skippedAI: true, step: 'review' }) : undefined} />;
   const rooms = [...new Set(draft.items.map(item => item.room))];
 
-  useBack(() => {
-    if (page !== 'inspection') backToReview();
-    else if (draft.step === 'review') change({ ...draft, step: 'capture' });
+  const review = draft.step === 'review';
+  function moveInBack() {
+    if (review) change({ ...draft, step: 'capture' });
+    else if (draft.room) change({ ...draft, room: null });
     else save();
-  });
+  }
+  // Capture, Review, Report and Repairs handle Android Back themselves.
+  useBack(page === 'room' ? backToReview : page === 'inspection' && !moveOut ? moveInBack : undefined);
   if (page === 'report' && moveOut && saved.baselineId) {
     return <ReportScreen unit={unit} draft={draft as LocalDraft} state={saved}
       detail={online ? { ...detail, items: draft.items, inspectionId: id,
@@ -655,6 +658,8 @@ function InspectionFlow({ app, unit, initial, exit, contact }: {
     </ScrollView>
   </>;
 
+  const ready = draft.observations.every(row => row.state === 'rated');
+  const reportDisabled = !online || saving || !ready;
   const status = saving ? 'Saving…' : !online ? 'Offline · Local draft'
     : dirty ? 'Online · Save draft to sync' : 'Online';
   const dotColor = issue ? palette.brassSolid : !online ? palette.mutedSoft : palette.primaryMid;
@@ -666,18 +671,14 @@ function InspectionFlow({ app, unit, initial, exit, contact }: {
     {saveFailed && <Pressable accessibilityRole="button" style={styles.barChip} onPress={() => change(draft)}>
       <Text style={styles.barChipText}>Retry local save</Text>
     </Pressable>}
-    {draft.step === 'review' && <>
-      {moveOut && (() => {
-        const reportDisabled = !online || saving || !draft.observations.every(o => o.state === 'rated');
-        return <Pressable accessibilityRole="button"
-          accessibilityLabel="Report"
-          accessibilityState={{ disabled: reportDisabled }}
-          disabled={reportDisabled}
-          style={[styles.barChip, reportDisabled && { opacity: 0.45 }]}
-          onPress={() => run(async () => { await flush(current.current, true); await refreshEvidence(); setPage('report'); })}>
-          <Text style={styles.barChipText}>Report</Text>
-        </Pressable>;
-      })()}
+    {review && <>
+      {moveOut && <Pressable accessibilityRole="button" accessibilityLabel="Report"
+        accessibilityState={{ disabled: reportDisabled }}
+        disabled={reportDisabled}
+        style={[styles.barChip, reportDisabled && { opacity: 0.45 }]}
+        onPress={() => run(async () => { await flush(current.current, true); await refreshEvidence(); setPage('report'); })}>
+        <Text style={styles.barChipText}>Report</Text>
+      </Pressable>}
       {!draft.skippedAI && <Pressable accessibilityRole="button" style={styles.barChip}
         onPress={() => { void refreshEvidence(); setRoom(draft.room ?? rooms[0]); setPage('room'); }}>
         <Text style={styles.barChipText}>Room AI</Text>
@@ -686,14 +687,10 @@ function InspectionFlow({ app, unit, initial, exit, contact }: {
   </View>;
 
   if (!moveOut) {
-    const review = draft.step === 'review';
-    const ready = draft.observations.every(row => row.state === 'rated');
-    const back = () => review ? change({ ...draft, step: 'capture' }) :
-      draft.room ? change({ ...draft, room: null }) : save();
     return <>{bar}
       <View style={ui.header}>
         <View style={ui.between}>
-          <Pressable accessibilityRole="button" onPress={back} style={[ui.row, { minHeight: 38, gap: 6 }]}>
+          <Pressable accessibilityRole="button" onPress={moveInBack} style={[ui.row, { minHeight: 38, gap: 6 }]}>
             <Feather name="arrow-left" size={18} color={palette.ink} />
             <Text style={{ fontSize: 14.5, fontWeight: '600', color: palette.ink }}>Back</Text>
           </Pressable>
@@ -1114,13 +1111,14 @@ function Workspace() {
     )}
 
     <View style={[styles.tabDockWrap, { backgroundColor: tab === 'Inbox' ? palette.surface : palette.canvas }]}>
-      <View style={styles.tabDock} accessibilityRole="tablist">
+      <View style={styles.tabDock} accessibilityRole="tablist" accessibilityLabel="Main navigation">
         {(Object.keys(tabs) as Tab[]).map(name => {
           const active = name === tab;
           const color = active ? '#ffffff' : palette.mutedSoft;
           return <Pressable
             accessibilityRole="tab"
-            accessibilityState={{ selected: active }}
+            accessibilityLabel={name === 'Inbox' && unreadBadge ? `Inbox, ${unreadBadge} unread` : name}
+            aria-selected={active}
             key={name}
             style={[styles.dockTab, active && styles.dockTabActive]}
             onPress={() => setTab(name)}
@@ -1228,7 +1226,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.primarySoft,
     paddingHorizontal: 11,
     paddingVertical: 5,
-    minHeight: 30,
+    minHeight: 44,
     justifyContent: 'center',
   },
   barChipText: {

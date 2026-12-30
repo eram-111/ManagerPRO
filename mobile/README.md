@@ -6,7 +6,7 @@ Follow the [quick start](../README.md#run-locally) and [configuration guide](../
 | --- | --- |
 | `App.tsx`, `Workspace.tsx` | Navigation, Home, Search, apartment history, inspection steps, sync and Excel downloads |
 | `Inspection.tsx`, `Capture.tsx`, `picker.ts`, `Voice.tsx` | Capture, manual observations, media and targeted retakes |
-| `Review.tsx`, `Repairs.tsx` | Comparison, human decisions and repair selection |
+| `ReviewScreen.tsx`, `Repairs.tsx` | Comparison, human decisions and repair selection |
 | `Contractors.tsx`, `Email.tsx`, `Inbox.tsx`, `Thread.tsx` | Directory, contact, replies and expenses in CAD cents |
 | `work.ts`, `workflow.ts`, `storage.ts`, `sync.ts` | Tasks, local drafts, evidence, outgoing writes, conflicts and change feed |
 | `native.ts`, `native.web.ts` | Device storage, connectivity and alerts |

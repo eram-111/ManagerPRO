@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import { createElement } from 'react';
 import {
   ChecklistItem,
   LabelSuggestion,
@@ -57,6 +58,39 @@ function makeDraft(overrides: Partial<ReviewDraft> = {}): ReviewDraft {
     ...overrides,
   };
 }
+
+test('Review exposes disabled actions until ratings allow them, including after Skip AI', t => {
+  // Render the real screen with the same web adapter as the Inbox tests.
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const native = require.resolve('react-native');
+  const icon = require.resolve('@expo/vector-icons/Feather');
+  const previous = [require.cache[native], require.cache[icon]];
+  require('react-native-web');
+  require.cache[native] = require.cache[require.resolve('react-native-web')];
+  require.cache[icon] = { ...module, exports: () => null };
+  t.after(() => [native, icon].forEach((id, i) => {
+    if (previous[i]) require.cache[id] = previous[i];
+    else delete require.cache[id];
+  }));
+  const Review: typeof import('./ReviewScreen').default = require('./ReviewScreen').default;
+  const unit = { unitId: 'unit-alpha', building: 'Test building', unit: '101',
+    moveInDate: '2025-01-01', moveOutDate: '2026-12-30' };
+  function action(draft: ReviewDraft, name: string, online = true) {
+    const html: string = renderToStaticMarkup(createElement(Review, {
+      draft, unit, online, change() {}, onBack() {}, onSaveDraft() {}, onAdvance() {},
+    }));
+    const control = html.match(/<[^>]*role="button"[^>]*>/g)?.find(tag => tag.includes(`aria-label="${name}"`));
+    assert.ok(control, name);
+    return control;
+  }
+  const initial = createReviewDraft({ inspectionId: 'review-1', unitId: unit.unitId,
+    skippedAI: true, items: sampleChecklist.slice(0, 1) });
+  const rated = setReviewRating(initial, 'item-1', 3);
+  assert.match(action(initial, 'Save and next'), /aria-disabled="true"/);
+  assert.doesNotMatch(action(rated, 'Save and next'), /aria-disabled="true"/);
+  assert.match(action(rated, 'Suggest labels from notes', false), /aria-disabled="true"/);
+  assert.doesNotMatch(action(rated, 'Suggest labels from notes'), /aria-disabled="true"/);
+});
 
 test('compareRatings evaluates exact integer 1-5 ratings into all four outcomes', () => {
   assert.equal(compareRatings(5, 3), 'worse');

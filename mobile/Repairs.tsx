@@ -1,7 +1,7 @@
 import { waitForResponse } from './requestTimeout';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator, BackHandler, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
+  ActivityIndicator, BackHandler, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions,
 } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import type { Unit } from './data';
@@ -342,11 +342,19 @@ export default function Repairs({
     }
   }
 
+  const { width, fontScale } = useWindowDimensions();
+  const separateStatus = onSaveDraft && width < 390 * fontScale;
   const statusLabel = [
     online ? 'Online' : 'Offline',
     savedState ?? null,
     effectiveRevision > 0 ? `Rev ${effectiveRevision}` : null,
   ].filter(Boolean).join(' · ');
+  const status = (
+    <View accessible accessibilityLabel={statusLabel} style={[styles.statusPill, !online && styles.statusPillOffline]}>
+      <Feather name={online ? 'wifi' : 'wifi-off'} size={13} color={online ? teal : '#86350a'} />
+      <Text style={[styles.statusText, !online && { color: '#86350a' }]}>{statusLabel}</Text>
+    </View>
+  );
 
   return <View style={styles.container}>
     <View style={[ui.header, { paddingTop: 6, gap: 6 }]}>
@@ -356,36 +364,27 @@ export default function Repairs({
           accessibilityLabel="Back"
           accessibilityState={{ disabled: submitting }}
           disabled={submitting}
-          style={[ui.row, styles.headerLink, { flexShrink: 0 }]}
+          style={[ui.row, styles.headerLink]}
           onPress={onBack}
         >
           <Feather name="arrow-left" size={18} color={submitting ? muted : teal} />
           <Text style={[styles.linkText, submitting && { color: muted }]} numberOfLines={1}>Back</Text>
         </Pressable>
-        <View style={[ui.row, styles.headerRight]}>
-          <View
-            accessibilityLabel={statusLabel}
-            style={[styles.statusPill, !online && styles.statusPillOffline]}
+        {!separateStatus && status}
+        {onSaveDraft && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Save draft"
+            accessibilityState={{ disabled: submitting }}
+            disabled={submitting}
+            style={styles.headerLink}
+            onPress={onSaveDraft}
           >
-            <Feather name={online ? 'wifi' : 'wifi-off'} size={13} color={online ? teal : '#86350a'} />
-            <Text style={[styles.statusText, !online && { color: '#86350a' }]} numberOfLines={1}>
-              {statusLabel}
-            </Text>
-          </View>
-          {onSaveDraft && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Save draft"
-              accessibilityState={{ disabled: submitting }}
-              disabled={submitting}
-              style={[styles.headerLink, { flexShrink: 0 }]}
-              onPress={onSaveDraft}
-            >
-              <Text style={[styles.linkText, submitting && { color: muted }]} numberOfLines={1}>Save draft</Text>
-            </Pressable>
-          )}
-        </View>
+            <Text style={[styles.linkText, submitting && { color: muted }]} numberOfLines={1}>Save draft</Text>
+          </Pressable>
+        )}
       </View>
+      {separateStatus && <View style={ui.row}>{status}</View>}
 
       <Text style={ui.caption}>
         {unit.building} · Unit {unit.unit} · {draft?.kind === 'move_in'
@@ -410,10 +409,10 @@ export default function Repairs({
 
     <ScrollView contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled">
       <View style={ui.card}>
-        <View style={ui.between}>
-          <View style={[ui.row, { gap: 6 }]}>
+        <View style={[ui.between, { flexWrap: 'wrap' }]}>
+          <View style={[ui.row, { gap: 6, flexShrink: 1 }]}>
             <Feather name="tool" size={16} color={teal} />
-            <Text style={ui.heading}>Evidence-backed suggestions</Text>
+            <Text style={[ui.heading, { flexShrink: 1 }]}>Evidence-backed suggestions</Text>
           </View>
           <Text style={ui.caption}>{validSuggestions.length} ready</Text>
         </View>
@@ -623,8 +622,7 @@ export default function Repairs({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f6f8f6' },
-  headerLink: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 4 },
-  headerRight: { flex: 1, justifyContent: 'flex-end', flexShrink: 1, minWidth: 0, gap: 6 },
+  headerLink: { minHeight: 48, minWidth: 48, flexShrink: 0, justifyContent: 'center', paddingHorizontal: 4 },
   linkText: { color: teal, fontSize: 15, fontWeight: '600' },
   white: { color: 'white', textAlign: 'center' },
   statusPill: {

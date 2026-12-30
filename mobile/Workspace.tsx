@@ -142,8 +142,9 @@ export function Action({ label, run, primary, disabled }: {
   </Pressable>;
 }
 
-export function useBack(back: () => void) {
+export function useBack(back?: () => void) {
   useEffect(() => {
+    if (!back) return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => { back(); return true; });
     return () => listener.remove();
   }, [back]);

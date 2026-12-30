@@ -73,8 +73,8 @@ function formatCad(cents: number) {
   });
 }
 
-function urgencyRank(task: Task, asOf: string) {
-  return urgencyOrder.indexOf(urgency(task, asOf));
+function urgencyRank(entry: InboxEntry, asOf: string) {
+  return urgencyOrder.indexOf(urgency(entryTask(entry), entry.unit.localDay ?? asOf));
 }
 
 function entryTask(entry: InboxEntry): Task {
@@ -85,7 +85,7 @@ function entryTask(entry: InboxEntry): Task {
 function compareByUrgency(asOf: string) {
   return (a: InboxEntry, b: InboxEntry) =>
     Number(!!b.unread) - Number(!!a.unread) ||
-    urgencyRank(entryTask(a), asOf) - urgencyRank(entryTask(b), asOf) ||
+    urgencyRank(a, asOf) - urgencyRank(b, asOf) ||
     (entryTask(a).due || '9999-12-31').localeCompare(entryTask(b).due || '9999-12-31') ||
     a.unit.unit.localeCompare(b.unit.unit, 'en', { numeric: true }) ||
     a.unit.building.localeCompare(b.unit.building) ||
@@ -111,6 +111,7 @@ function compareBySort(sort: ReplySort, asOf: string) {
 
 function entryJobKey(entry: InboxEntry) {
   if (entry.reply?.taskId) return `task:${entry.reply.taskId}`;
+  if (entry.reply?.workOrderId) return `order:${entry.reply.workOrderId}`;
   if (entry.reply?.threadId) return `th:${entry.reply.threadId}`;
   return `task:${entry.task.taskId}`;
 }
@@ -140,11 +141,11 @@ function groupRepliesByProperty(entries: InboxEntry[], sort: ReplySort, asOf: st
 
     for (const [jobKey, rawMsgs] of jobMap.entries()) {
       const messages = [...rawMsgs].sort(msgComparator);
-      const bestUrgency = Math.min(...messages.map(m => urgencyRank(entryTask(m), asOf)));
+      const bestUrgency = Math.min(...messages.map(m => urgencyRank(m, asOf)));
       const level = urgencyOrder[bestUrgency];
       if (level === 'Unsafe') hasUnsafe = true;
       if (level === 'Overdue') hasOverdue = true;
-      const task = entryTask(messages.find(m => urgencyRank(entryTask(m), asOf) === bestUrgency) ?? messages[0]);
+      const task = entryTask(messages.find(m => urgencyRank(m, asOf) === bestUrgency) ?? messages[0]);
       const prices = messages
         .map(m => entryTask(m).quote?.cents)
         .filter((v): v is number => v !== undefined && v !== null);
@@ -248,7 +249,7 @@ export default function Inbox({
 
       <View style={styles.msgBody}>
         <View style={styles.msgTopLine}>
-          <Text style={[styles.msgSender, unread && { fontWeight: '700' }]} numberOfLines={1}>
+          <Text style={[styles.msgSender, unread && { fontWeight: '700' }]} numberOfLines={2}>
             {unread ? 'UNREAD · ' + title.toUpperCase() : title}
           </Text>
           <Text style={[
@@ -289,7 +290,7 @@ export default function Inbox({
         <Pressable
           accessibilityRole="tab"
           accessibilityLabel="By property"
-          accessibilityState={{ selected: replyControls.mode === 'property' }}
+          aria-selected={replyControls.mode === 'property'}
           onPress={() => replyControls.setMode('property')}
           style={[styles.modeBtn, replyControls.mode === 'property' && styles.modeBtnActive]}
         >
@@ -301,7 +302,7 @@ export default function Inbox({
         <Pressable
           accessibilityRole="tab"
           accessibilityLabel="All messages"
-          accessibilityState={{ selected: replyControls.mode === 'all' }}
+          aria-selected={replyControls.mode === 'all'}
           onPress={() => replyControls.setMode('all')}
           style={[styles.modeBtn, replyControls.mode === 'all' && styles.modeBtnActive]}
         >
@@ -346,14 +347,14 @@ export default function Inbox({
     : entries;
 
   return <>
-    <View style={styles.tabRow} accessibilityRole="tablist">
+    <View style={styles.tabRow} accessibilityRole="tablist" accessibilityLabel="Inbox sections">
       {groups.map(({ name, unread, entries: groupEntries }) => {
         const active = section === name;
         const label = name === 'Work updates' ? 'Updates' : name;
         return <Pressable
           key={name}
           accessibilityRole="tab"
-          accessibilityState={{ selected: active }}
+          aria-selected={active}
           accessibilityLabel={unread ? name + ', ' + unread + ' unread' : name}
           style={[styles.tabItem, active && styles.tabItemActive]}
           onPress={() => selectSection(name)}
@@ -384,7 +385,7 @@ export default function Inbox({
           return <View style={styles.propertyCard}>
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ expanded: !collapsed }}
+              aria-expanded={!collapsed}
               onPress={() => replyControls.toggleUnit(group.unitId)}
               style={({ pressed }) => [styles.propertyHeader, pressed && { backgroundColor: palette.canvas }]}
             >
@@ -401,7 +402,7 @@ export default function Inbox({
             </Pressable>
 
             {!collapsed && group.jobs.map((job, jIndex) => {
-              const level = urgency(job.task, asOf);
+              const level = urgencyOrder[job.bestUrgency];
               const isUnsafe = level === 'Unsafe';
               const isOverdue = level === 'Overdue';
               const isToday = level === 'Due today';
@@ -553,18 +554,23 @@ export default function Inbox({
 const styles = StyleSheet.create({
   tabRow: {
     flexDirection: 'row',
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
+    justifyContent: 'space-between',
     borderBottomWidth: 1,
     borderBottomColor: palette.lineSoft,
     backgroundColor: palette.surface,
-    gap: 20,
+    gap: 8,
   },
   tabItem: {
     flexDirection: 'row',
+    flexShrink: 1,
+    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 6,
-    paddingTop: 4,
-    paddingBottom: 12,
+    alignContent: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    gap: 4,
+    paddingVertical: 6,
     borderBottomWidth: 2,
     borderBottomColor: 'transparent',
   },
@@ -612,7 +618,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    minHeight: 34,
+    minHeight: 44,
     borderRadius: 8,
   },
   modeBtnActive: {
@@ -620,6 +626,8 @@ const styles = StyleSheet.create({
     ...shadowCard,
   },
   modeText: {
+    flexShrink: 1,
+    textAlign: 'center',
     fontSize: 13,
     fontWeight: '500',
     color: palette.muted,
@@ -841,13 +849,9 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   msgTopLine: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    gap: 10,
+    gap: 2,
   },
   msgSender: {
-    flex: 1,
     fontSize: 14.5,
     fontWeight: '600',
     color: palette.ink,
