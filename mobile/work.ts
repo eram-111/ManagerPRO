@@ -366,10 +366,16 @@ export function createWorkSession(options: WorkOptions) {
   }
 
   async function flushReads(cache: Cache) {
-    while (engine.isOnline() && cache.pending.length) {
-      const { threadId, replyId } = cache.pending[0];
-      await options.acknowledge(threadId, replyId);
-      cache.pending.shift();
+    // Retry each pending receipt once. A missing thread must not hold up later reads.
+    for (const pending of [...cache.pending]) {
+      if (!engine.isOnline()) break;
+      try {
+        await options.acknowledge(pending.threadId, pending.replyId);
+      } catch (error) {
+        onError(error);
+        continue;
+      }
+      cache.pending = cache.pending.filter(entry => entry !== pending);
       await persist(cache);
     }
   }
@@ -378,12 +384,16 @@ export function createWorkSession(options: WorkOptions) {
     return run(async cache => {
       await display(cache);
       if (!online || !engine.isOnline()) return;
-      await flushReads(cache).catch(onError);
+      await flushReads(cache);
       // P6 keeps the local unread flag on pull. Merge reads on another device
       // separately. A stale server response must never undo a local read.
       if (options.readReplyIds) {
         const viewed = new Set(cache.read);
-        for (const id of await options.readReplyIds()) {
+        const readIds = await options.readReplyIds().catch(error => {
+          onError(error);
+          return [];
+        });
+        for (const id of readIds) {
           if (viewed.has('reply:' + id)) continue;
           viewed.add('reply:' + id);
           await repo.markReplyRead(id);
@@ -436,7 +446,7 @@ export function createWorkSession(options: WorkOptions) {
         await persist(cache);
         if (reply) await repo.markReplyRead(reply.replyId);
         await display(cache);
-        await flushReads(cache).catch(onError);
+        await flushReads(cache);
       });
     },
     async reschedule(unit: Unit, taskId: string, day: string) {

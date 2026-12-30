@@ -218,6 +218,41 @@ test('offline edit, restart, sync completion and denied device alerts retain onl
   assert.equal(entries('Moves')[0].unread, true);
 });
 
+test('a failed reply acknowledgement or read refresh does not block other threads or history', async () => {
+  const u = unit('1', task('Move-out', '2027-01-01'));
+  let raw: string | null = null;
+  let online = false;
+  let result!: WorkSnapshot;
+  const received: string[] = [];
+  const errors: unknown[] = [];
+  const session = createWorkSession({
+    repo: {
+      getPortfolio: async () => portfolio(u), listWorkOrders: async () => [],
+      listReplies: async () => [reply('a'), { ...reply('b'), threadId: 'second' }],
+      markReplyRead: async () => {}, saveTaskEdit: async () => {}, deleteTask: async () => {},
+    },
+    engine: { isOnline: () => online, subscribe: () => () => {} },
+    storage: { getItem: () => raw, setItem: (_, value) => { raw = value; } },
+    clock: () => clock,
+    history: async after => after ? [] : [{ cursor: 1, unitId: 'U1', task: task('To-do', today),
+      source: 'upsert', occurredAt: clock.now.toISOString(), revision: 1 }],
+    readReplyIds: async () => { throw new Error('Read service unavailable'); },
+    acknowledge: async (_, id) => {
+      if (id === 'a') throw new Error('Thread unavailable');
+      received.push(id);
+    },
+    publish: s => { result = s; }, onError: error => errors.push(error),
+  });
+  await session.refresh();
+  for (const entry of inboxEntries(result.portfolio.units, today, 'Replies')) await session.markRead(entry);
+  online = true;
+  await session.refresh();
+  await session.refresh();
+  assert.deepEqual(received, ['b']);
+  assert.equal(result.history.length, 1);
+  assert.equal(errors.length, 4);
+});
+
 test('Expo adapter schedules private links once and cancels even if permission is later denied', async () => {
   const pending = new Map<string, Record<string, string>>();
   let granted = false;
