@@ -30,7 +30,8 @@ class SuggestionTests(unittest.TestCase):
         self.row = comparison_row("7")
         self.other = comparison_row("8", "Latch will not catch")
         self.other.update(name="Door", room="Bedroom")
-        self.snapshot = {"inspectionId": "walk", "revision": 3, "rows": [self.row, self.other]}
+        self.snapshot = {"inspectionId": "walk", "revision": 3, "step": "review",
+                         "rows": [self.row, self.other]}
         self.request = {"purpose": "label", "itemIds": ["7"], "revision": 3}
         self.load = Mock(return_value=self.snapshot)
         self.result = answer(self.row)
@@ -85,6 +86,31 @@ class SuggestionTests(unittest.TestCase):
             self.assertEqual(error.exception.status, 422)
         self.provider.assert_not_called()
 
+    def test_only_saved_review_can_request_or_receive_suggestions(self):
+        for step in ("capture", "repairs", None):
+            self.load.return_value = {**self.snapshot, "step": step}
+            with self.assertRaises(SuggestionError) as error:
+                self.suggest()
+            self.assertEqual(error.exception.status, 409)
+        self.provider.assert_not_called()
+        self.load.side_effect = [self.snapshot, {**self.snapshot, "step": "capture"}]
+        with self.assertRaises(SuggestionError) as error:
+            self.suggest()
+        self.assertEqual(error.exception.status, 409)
+
+    def test_invalid_identifiers_rejected_before_loading(self):
+        for key in ("a/b", "a\nb", "a\u00a0b", "a\u202eb", "a\u200bb", "..", "file:img"):
+            with self.subTest(key=key), self.assertRaises(SuggestionError):
+                self.suggest(itemIds=[key])
+        self.load.assert_not_called()
+
+    def test_misconfigured_provider_rejected_before_inference(self):
+        del self.provider.model
+        with self.assertRaises(SuggestionError) as error:
+            self.suggest()
+        self.assertEqual(error.exception.status, 503)
+        self.provider.assert_not_called()
+
     def test_non_declines_missing_scores_and_corrections_excluded(self):
         for change, before, after in (("uncomparable", None, 2), ("worse", 5, None),
                                       ("same", 3, 3), ("better", 2, 4), ("worse", 2, 4),
@@ -107,6 +133,21 @@ class SuggestionTests(unittest.TestCase):
         self.assertEqual(result["suggestions"], [])
         self.assertEqual(result["unresolvedItemIds"], ["7"])
         self.assertIn("Floor", result["unresolved"][0]["prompt"])
+
+    def test_fallback_prompts_with_missing_metadata(self):
+        self.row.update(room="", name="")
+        self.row["after"]["note"] = ""
+        self.assertEqual(self.suggest()["unresolved"][0]["prompt"],
+                         "Describe the current condition of item 7.")
+        self.row["after"]["note"] = "A scratch"
+        self.assertIn("Review item 7.", self.suggest()["unresolved"][0]["prompt"])
+
+    def test_echo_can_trim_edges_but_must_preserve_note_content(self):
+        note = "  Finish is thin along the walkway\n"
+        self.row["after"]["note"] = note
+        self.assertEqual(self.suggest()["suggestions"][0]["observation"], note)
+        self.result["observation"] = "Finish is thin"
+        self.assertEqual(self.suggest()["suggestions"], [])
 
     def test_partial_answers_and_abstentions_preserve_other_items(self):
         for extra in ([], [{**answer(self.other), "uncertain": True, "value": None}]):
@@ -132,6 +173,35 @@ class SuggestionTests(unittest.TestCase):
         self.row["after"]["note"] = "Mould confirmed by inspection"
         self.result.update(observation=self.row["after"]["note"])
         self.assertEqual(self.suggest()["suggestions"][0]["value"], "maintenance")
+
+    def test_substrings_do_not_establish_cause(self):
+        for note, reason in (("Chipped molding", "Mold needs inspection."),
+                             ("Loose moulding", "Mould is visible."),
+                             ("Heater stops early", "Heat caused damage."),
+                             ("Railing moves", "Structural issue requires repair."),
+                             ("Panel loose", "Heating system needs inspection.")):
+            self.row["after"]["note"] = note
+            self.result.update(observation=note, reason=reason)
+            with self.subTest(reason=reason):
+                self.assertEqual(self.suggest()["suggestions"], [])
+
+    def test_uncertainty_questions_and_battery_observations_are_valid(self):
+        self.result.update(reason="The depth is unclear. How deep is the mark?",
+                           value=None, uncertain=True)
+        self.assertEqual(self.suggest()["unresolved"][0]["prompt"], self.result["reason"])
+        self.row["after"]["note"] = "Alarm stopped with the battery charged"
+        self.result.update(reason="Check the alarm with the battery charged.", value="maintenance",
+                           uncertain=False, observation=self.row["after"]["note"])
+        self.assertEqual(len(self.suggest()["suggestions"]), 1)
+
+    def test_unsupported_media_billing_and_blame_are_withheld(self):
+        for reason in ("Bill the renter.", "The landlord is responsible.", "Cost is $100.",
+                       "Deduct a fee from the security deposit.", "Send an invoice.",
+                       "At fault for paying.", "The picture shows a crack.",
+                       "Audio recording confirms damage."):
+            self.result["reason"] = reason
+            with self.subTest(reason=reason):
+                self.assertEqual(self.suggest()["suggestions"], [])
 
     def test_invalid_support_withholds_suggestion(self):
         for fields in ({"room": "Kitchen"}, {"observation": "Invented leak"},
@@ -211,6 +281,7 @@ class TransportTests(unittest.TestCase):
         self.response.status = 200
 
     def test_chat_completions_request(self):
+        os.environ["INSPECTION_MODEL_API_KEY"] = "  "
         output = {"revision": 3, "items": []}
         self.response.read.return_value = json.dumps({"choices": [
             {"message": {"content": json.dumps(output)}, "finish_reason": "stop"}
@@ -226,14 +297,34 @@ class TransportTests(unittest.TestCase):
         self.connection.close.assert_called_once()
 
     def test_configuration_and_plaintext_remote_fail_closed(self):
-        os.environ["INSPECTION_MODEL_URL"] = "http://model.invalid/chat"
-        with self.assertRaises(SuggestionError):
-            ChatModel()({})
+        for endpoint in ("http://model.invalid/chat", "ftp://model.invalid/chat",
+                         "https://model.invalid:99999", "https://model.invalid/chat?key=x"):
+            os.environ["INSPECTION_MODEL_URL"] = endpoint
+            with self.assertRaises(SuggestionError) as error:
+                ChatModel()({})
+            self.assertEqual(error.exception.status, 503)
         del os.environ["INSPECTION_MODEL"]
         with self.assertRaises(SuggestionError) as error:
             ChatModel()
         self.assertEqual(error.exception.status, 503)
         self.connection.request.assert_not_called()
+
+    def test_oversized_evidence_never_leaves_server(self):
+        with self.assertRaises(SuggestionError) as error:
+            ChatModel()({"items": [{"note": "X" * 65536}]})
+        self.assertEqual(error.exception.status, 413)
+        self.connection.request.assert_not_called()
+
+    def test_reject_nonfinite_numbers_in_envelope_and_model_content(self):
+        for number in (float("nan"), float("inf"), float("-inf")):
+            for envelope, content in ((number, 1), (1, number)):
+                self.response.read.return_value = json.dumps({
+                    "extra": envelope, "choices": [{"finish_reason": "stop",
+                    "message": {"content": json.dumps({"extra": content})}}]
+                }).encode()
+                with self.assertRaises(SuggestionError) as error:
+                    ChatModel()({})
+                self.assertEqual(error.exception.status, 502)
 
     def test_provider_failures_are_sanitized(self):
         for failure in (TimeoutError("private detail"), http.client.IncompleteRead(b"private detail")):
