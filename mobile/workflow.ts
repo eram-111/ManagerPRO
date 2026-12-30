@@ -115,7 +115,7 @@ export async function initialize(
 export type Phone = Awaited<ReturnType<typeof initialize>>;
 
 export async function loadUnit(repo: LocalRepository, unit: Unit, online: boolean) {
-  const local = await repo.getUnit(unit.unitId);
+  let local = await repo.getUnit(unit.unitId);
   if (!local) throw new Error('Unit unavailable');
   if (online) {
     const remote = await read<StoredUnit & { checklist?: Item[] }>('/units/' + encodeURIComponent(unit.unitId))
@@ -127,10 +127,24 @@ export async function loadUnit(repo: LocalRepository, unit: Unit, online: boolea
         throw new Error('Unit identity changed');
       }
       const items = inspectionKind === 'move_in' ? blankChecklist(remote.checklist ?? []) : remote.items;
-      return repo.saveUnitItems(unit.unitId, items, { tenancyId, baselineId, inspectionId, inspectionKind });
+      local = await repo.saveUnitItems(unit.unitId, items, { tenancyId, baselineId, inspectionId, inspectionKind });
     }
   }
-  return local;
+  // Unit details are a seed checklist. Project the completed snapshot for
+  // display only, preserving the original baseline and any active draft.
+  if (!local.tenancyId) return local;
+  const completed = await repo.getCompletedInspection(local.unitId, local.tenancyId);
+  if (!completed) return local;
+  const rows = new Map(completed.observations.map(row => [row.itemId, row]));
+  const items = completed.checklist.map(item => {
+    const row = rows.get(item.itemId);
+    if (!row) return item;
+    const { rating, note, finalLabel } = row;
+    return completed.kind === 'move_in'
+      ? { ...item, rating, note }
+      : { ...item, moveOut: { rating, note, finalLabel } };
+  });
+  return { ...local, items, inspectionId: completed.inspectionId };
 }
 
 async function photoBytes(device: Device, photo: Photo) {

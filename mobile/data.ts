@@ -1,6 +1,6 @@
 import { PhotoDraft, photoFor, photoTarget } from './media';
 import { buildReviewModel, isOpaqueId, toServerDraftPayload } from './review';
-import type { ComparisonRow, LabelSuggestion, ServerDraftPayload } from './review';
+import type { ComparisonRow, Label, LabelSuggestion, ServerDraftPayload } from './review';
 import sample from '../shared/move-in.json';
 import snapshot from '../shared/portfolio.json';
 
@@ -24,7 +24,7 @@ export type Unit = {
   tasks: Task[];
 };
 export type Item = (typeof sample.items)[number] & {
-  moveOut?: { rating: number | null; note: string };
+  moveOut?: { rating: number | null; note: string; finalLabel?: Label | null };
 };
 export type Portfolio = {
   version: number;

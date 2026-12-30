@@ -11,6 +11,7 @@ import { emailApi, excelDownloads, workApi } from './api';
 import {
   initialize, loadUnit, openVisit, Phone, VisitState, workClock, reportKey, selectionKey, stageKey,
 } from './workflow';
+import { LABEL_TITLES } from './review';
 import { createWorkSession, WorkSnapshot, WorkUnit } from './work';
 import type { OutboxOperation, StoredInspection, StoredUnit, StoredWorkOrder } from './storage';
 import type { SyncStatus } from './sync';
@@ -284,7 +285,7 @@ export function UnitPanel({ app, unit, navigate }: UnitProps) {
       .then(([data, visit]) => { if (mounted) { setDetail(data); setActiveKind(visit?.kind ?? null); } })
       .catch(() => { if (mounted) setMessage('Check the apartment and reconnect to load this checklist.'); });
     return () => { mounted = false; };
-  }, [repo, online, unitId, unit.moveInDate, unit.moveOutDate]);
+  }, [repo, online, unitId, unit.moveInDate, unit.moveOutDate, unit.stage]);
   const start = (t: Task | 'new') => {
     setDue(t === 'new' ? '' : t.due ?? '');
     setDescription(t === 'new' ? '' : t.description);
@@ -375,6 +376,7 @@ export function UnitPanel({ app, unit, navigate }: UnitProps) {
         </View>
         {unit.tasks.map(t => {
           const move = t.kind === 'Move-in' || t.kind === 'Move-out';
+          if (move && t.status === 'Completed') return null;
           const isUrgent = t.priority === 'Urgent' || t.priority === 'Unsafe';
           return <View key={t.taskId} style={[ui.card, isUrgent && styles.urgentBorder]}>
             <View style={ui.between}>
@@ -503,6 +505,7 @@ export function UnitPanel({ app, unit, navigate }: UnitProps) {
                               <RatingPips score={item.moveOut.rating} />
                               {item.moveOut.rating === null && <Text style={ui.caption}>Not inspected</Text>}
                               {!!item.moveOut.note && <Text style={ui.caption}>{item.moveOut.note}</Text>}
+                              {!!item.moveOut.finalLabel && <Text style={ui.caption}>{LABEL_TITLES[item.moveOut.finalLabel]}</Text>}
                             </View>
                           )}
                         </View>

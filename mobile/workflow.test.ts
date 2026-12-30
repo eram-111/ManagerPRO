@@ -113,6 +113,11 @@ test('resume, save locally and finish through the repository queue without the n
     operationId: 'op-finish-1', revision: 99, selectedItemIds: [items[1].itemId],
     itemActions: { [items[1].itemId]: 'replace' }, suggestionItemIds: [], completionDate: '2026-12-29',
   });
+  const history = await loadUnit(repo, unit, false);
+  assert.equal(history.items[1].moveOut?.note, 'Deep gouge');
+  assert.equal(history.items[1].moveOut?.rating, 2);
+  assert.equal(history.items[1].rating, items[1].rating);
+  assert.equal((await repo.getUnit(unit.unitId))!.items[1].moveOut, undefined);
   assert.equal(receipt.inspectionId, old.inspectionId);
   assert.ok(receipt.workOrderId);
   const finish = (await repo.listOutbox()).find(op => op.kind === 'inspection_finish')!;
@@ -138,6 +143,20 @@ test('loadUnit validates server identity and builds blank checklists for move-in
   const loaded = await loadUnit(app.repo, moveInUnit, true);
   assert.equal(loaded.inspectionKind, 'move_in');
   assert.deepEqual(loaded.items, [{ itemId: '1', room: 'Entrance', name: 'Door', note: '', ageAtMoveIn: '', rating: null }]);
+  const { draft } = await openVisit(app, loaded, 'move_in');
+  const rated = { ...draft, step: 'review' as const, observations: draft.observations.map(row =>
+    ({ ...row, state: 'rated' as const, rating: 4 as const, note: 'Light marks' })) };
+  await persistVisit(app, loaded, rated);
+  assert.equal((await loadUnit(app.repo, moveInUnit, true)).items[0].rating, null);
+  await finishVisit(app.repo, rated, {
+    operationId: 'finish-move-in', revision: 1, selectedItemIds: [], itemActions: {}, suggestionItemIds: [],
+  });
+  for (const online of [true, false]) {
+    const history = await loadUnit(app.repo, moveInUnit, online);
+    assert.equal(history.items[0].rating, 4);
+    assert.equal(history.items[0].note, 'Light marks');
+    assert.equal(history.items[0].moveOut, undefined);
+  }
   remote = { ...remote, tenancyId: 'stay:wrong:2027-01-01' };
   await assert.rejects(loadUnit(app.repo, moveInUnit, true), /identity changed/);
 });

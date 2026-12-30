@@ -1986,6 +1986,15 @@ export class LocalRepository {
     });
   }
 
+  async getCompletedInspection(unitId: string, tenancyId: string): Promise<StoredInspection | null> {
+    return this.readOnly(state => {
+      const completed = Object.values(state.inspections)
+        .filter(ins => !ins.deleted && ins.unitId === unitId && ins.tenancyId === tenancyId && ins.status === 'completed')
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return completed.length ? clone(completed[0]) : null;
+    });
+  }
+
   async getUnitActiveInspection(unitId: string): Promise<StoredInspection | null> {
     return this.readOnly(state => {
       const active = Object.values(state.inspections)
