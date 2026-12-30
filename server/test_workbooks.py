@@ -1,11 +1,13 @@
 """Tests for general XLSX import preview/validation, deduplication, and D6 builders."""
 
 from contextlib import closing
+from datetime import datetime
 import io
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from openpyxl import Workbook, load_workbook
@@ -770,25 +772,24 @@ class WorkbookTests(unittest.TestCase):
         self.assertEqual([r[1] for r in m_rows], ["i-dec-early", "i-dec"])
 
     def test_workbook_bytes_are_deterministic_across_clock_ticks(self):
-        import time
-        from unittest.mock import patch
-
         snap = _sample_snapshot()
-        snap["completedAt"] = "2026-12-15T14:30:00Z"
-        t1 = time.struct_time((2026, 12, 30, 3, 10, 0, 2, 364, 0))
-        t2 = time.struct_time((2026, 12, 30, 3, 10, 4, 2, 364, 0))
-        with patch("zipfile.time.localtime", return_value=t1):
-            first = workbooks.build_completion_workbook_bytes(snap)
-            monthly_first = workbooks.build_monthly_rollup_bytes(
-                "2026-12", [snap], generated_at="2026-12-15T15:00:00Z"
-            )
-        with patch("zipfile.time.localtime", return_value=t2):
-            second = workbooks.build_completion_workbook_bytes(snap)
-            monthly_second = workbooks.build_monthly_rollup_bytes(
-                "2026-12", [snap], generated_at="2026-12-15T15:00:00Z"
-            )
-        self.assertEqual(first, second)
-        self.assertEqual(monthly_first, monthly_second)
+        snap["completedAt"] = "2026-12-20T09:30:01-05:00"
+        for name, build, stamp in (
+            ("completion", lambda: workbooks.build_completion_workbook_bytes(snap),
+             datetime(2026, 12, 20, 14, 30, 1)),
+            ("monthly", lambda: workbooks.build_monthly_rollup_bytes(
+                "2026-12", [snap], generated_at="2026-12-20T15:00:00Z"
+            ), datetime(2026, 12, 20, 15)),
+        ):
+            with self.subTest(name=name):
+                with patch("zipfile.time.localtime", return_value=datetime(2026, 12, 30).timetuple()):
+                    first = build()
+                with patch("zipfile.time.localtime", return_value=datetime(2027, 1, 1).timetuple()):
+                    self.assertEqual(first, build())
+                # ZIP timestamps and the workbook's own modification clock are independent.
+                with closing(load_workbook(io.BytesIO(first), read_only=True)) as wb:
+                    self.assertEqual(wb.properties.created, stamp)
+                    self.assertEqual(wb.properties.modified, stamp)
 
 
 if __name__ == "__main__":

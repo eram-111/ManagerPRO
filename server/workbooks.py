@@ -19,12 +19,13 @@ import sqlite3
 from typing import Any
 from unicodedata import category
 from xml.etree import ElementTree as ET
-from zipfile import BadZipFile, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
+from openpyxl.writer.excel import ExcelWriter
 
 MAX_WORKBOOK_BYTES = 10 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
@@ -1369,21 +1370,20 @@ def _save_workbook_bytes(wb: Workbook, *, title: str, timestamp: str, timestamp_
     wb.properties.lastModifiedBy = "Inspection app"
     wb.properties.created = stamp
     wb.properties.modified = stamp
-    raw_buffer = io.BytesIO()
-    wb.save(raw_buffer)
-    raw_buffer.seek(0)
-    # Normalize ZIP member timestamps from wall-clock localtime to the
-    # workbook's UTC stamp so retries and self-heal produce identical bytes.
-    zip_year = min(max(stamp.year, 1980), 2107)
-    zip_time = (zip_year, stamp.month, stamp.day, stamp.hour, stamp.minute, stamp.second - (stamp.second % 2))
-    out_buffer = io.BytesIO()
-    with ZipFile(raw_buffer, "r") as src, ZipFile(out_buffer, "w") as dst:
+    # Workbook.save() replaces properties.modified with the wall clock.
+    # Write the XML directly, then compress once with stable ZIP metadata
+    # (including worksheets that openpyxl stages as temporary files).
+    raw = io.BytesIO()
+    with ZipFile(raw, "w") as archive:
+        ExcelWriter(wb, archive).write_data()
+    output = io.BytesIO()
+    with ZipFile(raw) as src, ZipFile(output, "w") as dst:
         for member in src.infolist():
-            fixed = ZipInfo(filename=member.filename, date_time=zip_time)
-            fixed.compress_type = member.compress_type
-            fixed.external_attr = member.external_attr
-            dst.writestr(fixed, src.read(member.filename))
-    return out_buffer.getvalue()
+            info = ZipInfo(member.filename)
+            if 1980 <= stamp.year <= 2107:
+                info.date_time = stamp.timetuple()[:6]
+            dst.writestr(info, src.read(member), compress_type=ZIP_DEFLATED)
+    return output.getvalue()
 
 
 def _validate_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
