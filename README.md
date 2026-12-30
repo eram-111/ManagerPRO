@@ -60,13 +60,21 @@ git remote add origin YOUR_REPOSITORY_URL
 git push -u origin main
 ```
 
-Each contributor should use their own GitHub handle and the exact noreply address from [GitHub email settings](https://github.com/settings/emails). This lets GitHub credit commits without publishing a school or personal email. Local settings do not transfer when you clone. Check the effective identity before committing.
+## Commit privacy
+
+Before the first commit on each PC, use your own GitHub handle and the exact noreply address in [GitHub email settings](https://github.com/settings/emails). Set `user.name` and `user.email` with `git config --local` in your clone. Local settings do not follow a clone. Keep your name, school and employer out of the submission and check what your public profile displays.
+
+Run `python3 demo/check_identity.py` before committing and pushing. It checks both the effective author and committer, including environment overrides, and all commits reachable from HEAD. It reports only commit IDs and affected fields. Check older commits separately if the scan fails. Changing Git settings only affects future commits.
+
+Before making the repository public, refresh the remote branches and tags in a full clone and check all local refs.
 
 ```sh
-git var GIT_AUTHOR_IDENT
-git var GIT_COMMITTER_IDENT
+git fetch --all --prune --tags
+python3 demo/check_identity.py --all
 ```
 
-If either identity is wrong, [set your commit email for this repository](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address) and use `git config --local user.name` with your handle. Check that your public profile and work do not reveal your name, school or employer.
+This is a format check. It cannot verify account ownership, identify real names embedded in handles, or inspect messages, file contents, pull requests or recordings. Review those separately using the [submission checklist](demo/README.md#submission-gate).
+
+## Start parallel work
 
 One teammate can begin M1 while the other starts B1. Additional agents can claim B2, B3, B4, R1 or Q1 against the shared examples. Do not commit credentials, actual tenant records or identifying photos.
