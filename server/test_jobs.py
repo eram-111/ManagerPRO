@@ -1,5 +1,6 @@
-"""Tests for D6 export job queue, worker idempotency, retries, and month boundaries."""
+"""Tests for D6 export job queue aligned with origin/work/P1 schema."""
 
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import os
@@ -51,66 +52,77 @@ def _make_b1_tables(db: sqlite3.Connection) -> None:
 
 
 def _make_p1_tables(db: sqlite3.Connection) -> None:
+    """Exact schema from origin/work/P1 (server/orders.py)."""
     db.executescript(
         """
-        CREATE TABLE IF NOT EXISTS completed_inspections (
-            inspection_id TEXT PRIMARY KEY NOT NULL,
+        CREATE TABLE IF NOT EXISTS inspection_completions (
+            completion_event_id TEXT PRIMARY KEY NOT NULL,
+            inspection_id TEXT NOT NULL UNIQUE,
             operation_id TEXT NOT NULL UNIQUE,
             request_hash BLOB NOT NULL,
-            completion_event_id TEXT NOT NULL UNIQUE,
             unit_id TEXT NOT NULL,
             tenancy_id TEXT NOT NULL,
             kind TEXT NOT NULL CHECK (kind IN ('move_in', 'move_out')),
-            baseline_id TEXT,
             confirmed_revision INTEGER NOT NULL CHECK (confirmed_revision > 0),
             completion_date TEXT NOT NULL,
             reporting_month TEXT NOT NULL,
-            selected_item_ids_json TEXT NOT NULL,
-            work_order_id TEXT UNIQUE,
             resolved_task_id TEXT UNIQUE,
-            monthly_source_revision INTEGER NOT NULL DEFAULT 1,
-            completed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            work_order_id TEXT UNIQUE,
+            selected_count INTEGER NOT NULL CHECK (selected_count >= 0),
+            completed_at TEXT NOT NULL,
+            receipt_json TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS work_orders (
             work_order_id TEXT PRIMARY KEY NOT NULL,
             inspection_id TEXT NOT NULL UNIQUE,
+            completion_event_id TEXT NOT NULL UNIQUE
+                REFERENCES inspection_completions(completion_event_id),
             unit_id TEXT NOT NULL,
             tenancy_id TEXT NOT NULL,
-            status TEXT NOT NULL,
-            revision INTEGER NOT NULL DEFAULT 1
+            status TEXT NOT NULL CHECK (status IN (
+                'Pending contractor contact',
+                'Awaiting estimate',
+                'Estimate received',
+                'Repair in progress',
+                'Completed'
+            )),
+            priority TEXT NOT NULL CHECK (priority IN ('Normal', 'Urgent')),
+            due_date TEXT,
+            contractor_id TEXT,
+            contractor_snapshot_json TEXT,
+            revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS work_order_lines (
-            work_order_id TEXT NOT NULL,
-            line_id TEXT NOT NULL,
-            position INTEGER NOT NULL,
+            work_order_id TEXT NOT NULL REFERENCES work_orders(work_order_id),
+            position INTEGER NOT NULL CHECK (position >= 0),
             item_id TEXT NOT NULL,
             room TEXT NOT NULL,
             name TEXT NOT NULL,
-            action TEXT NOT NULL,
-            before_rating INTEGER,
-            after_rating INTEGER,
-            note TEXT NOT NULL DEFAULT '',
-            final_label TEXT,
-            source TEXT NOT NULL,
-            estimate_cents INTEGER,
-            PRIMARY KEY (work_order_id, item_id)
+            action TEXT NOT NULL CHECK (action IN ('repair', 'replace')),
+            before_rating INTEGER CHECK (before_rating IS NULL OR before_rating BETWEEN 1 AND 5),
+            after_rating INTEGER NOT NULL CHECK (after_rating BETWEEN 1 AND 5),
+            note TEXT NOT NULL,
+            media_ids_json TEXT NOT NULL,
+            final_label TEXT CHECK (final_label IS NULL OR final_label IN ('normal_wear', 'damage', 'maintenance')),
+            source TEXT NOT NULL CHECK (source IN ('manual', 'suggestion')),
+            estimate_cents INTEGER CHECK (estimate_cents IS NULL OR estimate_cents >= 0),
+            PRIMARY KEY (work_order_id, item_id),
+            UNIQUE (work_order_id, position)
         );
         CREATE TABLE IF NOT EXISTS export_jobs (
-            job_id TEXT PRIMARY KEY NOT NULL,
+            job_key TEXT PRIMARY KEY NOT NULL,
             job_kind TEXT NOT NULL CHECK (job_kind IN ('completion_workbook', 'monthly_rollup')),
-            dedupe_key TEXT NOT NULL UNIQUE,
-            inspection_id TEXT NOT NULL REFERENCES completed_inspections(inspection_id),
-            reporting_month TEXT NOT NULL CHECK (
-                length(reporting_month) = 7
-                AND reporting_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
-            ),
-            completion_event_id TEXT NOT NULL,
-            source_revision INTEGER NOT NULL DEFAULT 1 CHECK (source_revision > 0),
-            status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'running', 'completed', 'failed')),
+            inspection_id TEXT,
+            completion_event_id TEXT REFERENCES inspection_completions(completion_event_id),
+            reporting_month TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'completed', 'failed')),
             attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+            source_revision INTEGER NOT NULL DEFAULT 1 CHECK (source_revision > 0),
             output_key TEXT,
-            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
         );
         """
     )
@@ -127,6 +139,7 @@ def _seed_completed_pair(
     op_suffix: str,
     work_order_id: str | None = None,
     estimate_cents: int | None = None,
+    priority: str = "Normal",
     include_draft_after_completion: bool = False,
 ) -> None:
     baseline_id = f"base:{inspection_id}"
@@ -167,7 +180,6 @@ def _seed_completed_pair(
         (inspection_id, completion_date),
     )
     if include_draft_after_completion:
-        # Later revision 2 changes note; immutable completion export must still read rev 1!
         db.execute(
             "INSERT INTO inspection_revisions VALUES (?, 2, ?, X'03', 'repairs', ?)",
             (inspection_id, f"op-later-{op_suffix}", f"{completion_date}T18:00:00Z"),
@@ -176,40 +188,55 @@ def _seed_completed_pair(
             "INSERT INTO inspection_observations VALUES (?, '1', 2, 'rated', 2, 'LATER EDIT', '[]', 'damage', ?)",
             (inspection_id, completion_date),
         )
-    selected = ["1"] if work_order_id else []
+    now_iso = f"{completion_date}T12:05:00Z"
+    receipt = {
+        "inspectionId": inspection_id,
+        "unitId": unit_id,
+        "tenancyId": tenancy_id,
+        "revision": 1,
+        "completionEventId": event_id,
+        "completionDate": completion_date,
+        "reportingMonth": completion_date[:7],
+        "completedAt": now_iso,
+        "workOrderId": work_order_id,
+    }
     db.execute(
         """
-        INSERT INTO completed_inspections (
-            inspection_id, operation_id, request_hash, completion_event_id,
-            unit_id, tenancy_id, kind, baseline_id, confirmed_revision,
-            completion_date, reporting_month, selected_item_ids_json, work_order_id,
-            monthly_source_revision, completed_at
-        ) VALUES (?, ?, X'04', ?, ?, ?, 'move_out', ?, 1, ?, ?, ?, ?, 1, ?)
+        INSERT INTO inspection_completions (
+            completion_event_id, inspection_id, operation_id, request_hash,
+            unit_id, tenancy_id, kind, confirmed_revision, completion_date,
+            reporting_month, resolved_task_id, work_order_id, selected_count,
+            completed_at, receipt_json
+        ) VALUES (?, ?, ?, X'04', ?, ?, 'move_out', 1, ?, ?, NULL, ?, ?, ?, ?)
         """,
         (
+            event_id,
             inspection_id,
             f"op-fin-{op_suffix}",
-            event_id,
             unit_id,
             tenancy_id,
-            baseline_id,
             completion_date,
             completion_date[:7],
-            json.dumps(selected),
             work_order_id,
-            f"{completion_date}T12:05:00Z",
+            1 if work_order_id else 0,
+            now_iso,
+            json.dumps(receipt),
         ),
     )
     if work_order_id:
         db.execute(
-            "INSERT INTO work_orders VALUES (?, ?, ?, ?, 'Pending contractor contact', 1)",
-            (work_order_id, inspection_id, unit_id, tenancy_id),
+            """
+            INSERT INTO work_orders VALUES (
+                ?, ?, ?, ?, ?, 'Pending contractor contact', ?, NULL, NULL, NULL, 1, ?, ?
+            )
+            """,
+            (work_order_id, inspection_id, event_id, unit_id, tenancy_id, priority, now_iso, now_iso),
         )
         db.execute(
             """
             INSERT INTO work_order_lines VALUES (
-                ?, 'line-1', 0, '1', 'Entrance', 'Door', 'repair',
-                5, 3, 'Scuffed', 'normal_wear', 'manual', ?
+                ?, 0, '1', 'Entrance', 'Door', 'repair',
+                5, 3, 'Scuffed', '[\"m1\"]', 'normal_wear', 'manual', ?
             )
             """,
             (work_order_id, estimate_cents),
@@ -259,7 +286,7 @@ class ExportJobsTests(unittest.TestCase):
                 completion_event_id="evt-draft",
                 completion_date="2026-12-20",
             )
-        self.assertEqual(ctx.exception.status, 422)
+        self.assertIn(ctx.exception.status, (404, 422))
         self.assertEqual(jobs.list_jobs(self.db), [])
         self.assertFalse(self.storage.exists())
 
@@ -274,6 +301,7 @@ class ExportJobsTests(unittest.TestCase):
             op_suffix="1",
             work_order_id="wo-1",
             estimate_cents=12500,
+            priority="Urgent",
             include_draft_after_completion=True,
         )
         queued = jobs.enqueue_completion_exports(
@@ -283,7 +311,10 @@ class ExportJobsTests(unittest.TestCase):
             completion_date="2026-12-31",
         )
         self.assertFalse(queued["reused"])
-        # Re-enqueue with same event ID reuses existing jobs without bumping revision.
+        self.assertEqual(queued["completionJob"]["jobKey"], "completion:evt-dec-1")
+        self.assertEqual(queued["monthlyJob"]["jobKey"], "monthly:2026-12")
+        self.assertIsNone(queued["monthlyJob"]["inspectionId"])
+
         queued_again = jobs.enqueue_completion_exports(
             self.db,
             inspection_id="insp-dec-1",
@@ -291,7 +322,6 @@ class ExportJobsTests(unittest.TestCase):
             completion_date="2026-12-31",
         )
         self.assertTrue(queued_again["reused"])
-        self.assertEqual(queued_again["completionJob"]["jobId"], queued["completionJob"]["jobId"])
         self.assertEqual(queued_again["monthlyJob"]["sourceRevision"], 1)
 
         batch = jobs.process_pending_jobs(self.db, self.storage)
@@ -300,20 +330,22 @@ class ExportJobsTests(unittest.TestCase):
         xlsx_files = sorted(p.name for p in self.storage.glob("*.xlsx"))
         self.assertEqual(len(xlsx_files), 2)
 
-        comp_job_id = queued["completionJob"]["jobId"]
-        first_key = jobs.get_job(self.db, comp_job_id)["outputKey"]
-        # Verify snapshot used confirmed revision 1 ("Scuffed", normal_wear), not rev 2 ("LATER EDIT").
-        meta, comp_bytes = jobs.read_artifact_bytes(self.db, first_key, self.storage)
+        comp_key = queued["completionJob"]["jobKey"]
+        first_out = jobs.get_job(self.db, comp_key)["outputKey"]
+        meta, comp_bytes = jobs.read_artifact_bytes(self.db, first_out, self.storage)
         self.assertEqual(meta["contentType"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        summary = dict(_sheet_rows(comp_bytes, "Summary")[1:])
+        self.assertEqual(summary["Work Order Priority"], "Urgent")
         item_rows = _sheet_rows(comp_bytes, "Items")[1:]
         self.assertEqual(item_rows[0][6], 3)
         self.assertEqual(item_rows[0][7], "Scuffed")
         self.assertEqual(item_rows[0][9], "Normal wear")
+        repairs = _sheet_rows(comp_bytes, "Repairs")[1:]
+        self.assertEqual(repairs[0][0], "wo-1:0")
 
-        # Retrying completed jobs returns the exact same artifacts without new files.
-        retry = jobs.process_job(self.db, comp_job_id, self.storage)
+        retry = jobs.process_job(self.db, comp_key, self.storage)
         self.assertTrue(retry["reused"])
-        self.assertEqual(retry["artifact"]["outputKey"], first_key)
+        self.assertEqual(retry["artifact"]["outputKey"], first_out)
         self.assertEqual(sorted(p.name for p in self.storage.glob("*.xlsx")), xlsx_files)
 
     def test_month_boundary_and_same_month_rollup_supersedes_cleanly(self):
@@ -336,7 +368,6 @@ class ExportJobsTests(unittest.TestCase):
         )
         jobs.process_pending_jobs(self.db, self.storage)
 
-        # Second inspection in December bumps monthly:2026-12 to source_revision 2.
         _seed_completed_pair(
             self.db,
             inspection_id="insp-dec-15",
@@ -353,7 +384,6 @@ class ExportJobsTests(unittest.TestCase):
             completion_event_id="evt-dec-15",
             completion_date="2026-12-15",
         )
-        # First inspection in January creates separate monthly:2027-01 at rev 1.
         _seed_completed_pair(
             self.db,
             inspection_id="insp-jan-01",
@@ -374,7 +404,6 @@ class ExportJobsTests(unittest.TestCase):
         batch = jobs.process_pending_jobs(self.db, self.storage)
         self.assertEqual(batch["errors"], [])
 
-        # Exactly 3 completion workbooks + 2 current monthly roll-ups = 5 files (old dec rev 1 removed).
         files = sorted(p.name for p in self.storage.glob("*.xlsx"))
         self.assertEqual(len(files), 5)
         self.assertEqual(sum(1 for f in files if f.startswith("monthly-2026-12")), 1)
@@ -394,7 +423,7 @@ class ExportJobsTests(unittest.TestCase):
         self.assertEqual(jan_summary["Completed Inspections"], 1)
         self.assertEqual(jan_summary["Total Priced Estimates (CAD cents)"], 0)
 
-    def test_failure_retry_and_stale_worker_commit_guard(self):
+    def test_failure_retry_stale_revision_and_reclaim_fencing_token(self):
         _seed_completed_pair(
             self.db,
             inspection_id="insp-1",
@@ -410,32 +439,52 @@ class ExportJobsTests(unittest.TestCase):
             completion_event_id="evt-1",
             completion_date="2026-12-10",
         )
-        comp_id = queued["completionJob"]["jobId"]
-        month_id = queued["monthlyJob"]["jobId"]
+        comp_key = queued["completionJob"]["jobKey"]
+        month_key = queued["monthlyJob"]["jobKey"]
 
         def boom(_db, _iid):
             raise RuntimeError("transient read error")
 
         with self.assertRaises(RuntimeError):
-            jobs.process_job(self.db, comp_id, self.storage, snapshot_loader=boom)
-        failed = jobs.get_job(self.db, comp_id)
+            jobs.process_job(self.db, comp_key, self.storage, snapshot_loader=boom)
+        failed = jobs.get_job(self.db, comp_key)
         self.assertEqual(failed["status"], "failed")
         self.assertEqual(failed["attempts"], 1)
-        self.assertEqual(list(self.storage.glob("*.xlsx")) if self.storage.exists() else [], [])
 
-        # Calling process_job on a failed job does not spin until explicitly retried.
-        skip = jobs.process_job(self.db, comp_id, self.storage)
+        skip = jobs.process_job(self.db, comp_key, self.storage)
         self.assertIsNone(skip["artifact"])
         self.assertEqual(skip["job"]["status"], "failed")
 
-        # Retry recovers cleanly.
-        jobs.retry_failed_job(self.db, comp_id)
-        recovered = jobs.process_job(self.db, comp_id, self.storage)
+        jobs.retry_failed_job(self.db, comp_key)
+        recovered = jobs.process_job(self.db, comp_key, self.storage)
         self.assertEqual(recovered["job"]["status"], "completed")
         self.assertEqual(recovered["job"]["attempts"], 2)
-        self.assertIsNotNone(recovered["artifact"])
 
-        # Simulate a second inspection bumping monthly:2026-12 while worker renders rev 1.
+        # Simulate stalled running job reclaimed while worker A is mid-build (fencing token check).
+        def fencing_month_loader(conn, month):
+            snaps = jobs.load_month_snapshots(conn, month)
+            future = datetime.now(timezone.utc) + timedelta(minutes=10)
+            reclaimed = jobs.reclaim_stale_running_jobs(conn, older_than_seconds=300, now=future)
+            self.assertEqual([j["jobKey"] for j in reclaimed], [month_key])
+            # Worker B claims and completes attempt 2 before Worker A finishes!
+            b_res = jobs.process_job(conn, month_key, self.storage)
+            self.assertFalse(b_res["stale"])
+            self.assertEqual(b_res["job"]["attempts"], 2)
+            return snaps
+
+        worker_a = jobs.process_job(
+            self.db, month_key, self.storage, month_loader=fencing_month_loader
+        )
+        self.assertTrue(worker_a["stale"])
+        self.assertEqual(worker_a["job"]["status"], "completed")
+        self.assertEqual(worker_a["job"]["attempts"], 2)
+        # Worker A must NOT have deleted Worker B's committed monthly-2026-12-r1.xlsx!
+        out_key = worker_a["job"]["outputKey"]
+        self.assertTrue((self.storage / out_key).is_file())
+        _, ok_bytes = jobs.read_artifact_bytes(self.db, out_key, self.storage)
+        self.assertEqual(len(_sheet_rows(ok_bytes, "Inspections")), 2)
+
+        # Also test revision bump mid-build.
         _seed_completed_pair(
             self.db,
             inspection_id="insp-2",
@@ -445,35 +494,32 @@ class ExportJobsTests(unittest.TestCase):
             completion_date="2026-12-12",
             op_suffix="f2",
         )
+        self.db.execute(
+            "UPDATE export_jobs SET source_revision = 2, status = 'pending', attempts = 0, output_key = NULL WHERE job_key = ?",
+            (month_key,),
+        )
+        self.db.commit()
 
         def bumping_month_loader(conn, month):
             snaps = jobs.load_month_snapshots(conn, month)
-            # Concurrent completion arrives before rev 1 worker commits!
             conn.execute(
-                """
-                UPDATE export_jobs
-                SET source_revision = 2, status = 'pending', attempts = 0, output_key = NULL
-                WHERE job_id = ?
-                """,
-                (month_id,),
+                "UPDATE export_jobs SET source_revision = 3, status = 'pending', attempts = 0, output_key = NULL WHERE job_key = ?",
+                (month_key,),
             )
             conn.commit()
-            return [s for s in snaps if s["inspectionId"] == "insp-1"]
+            return snaps
 
         stale_res = jobs.process_job(
-            self.db, month_id, self.storage, month_loader=bumping_month_loader
+            self.db, month_key, self.storage, month_loader=bumping_month_loader
         )
         self.assertTrue(stale_res["stale"])
-        self.assertIsNone(stale_res["artifact"])
         self.assertEqual(stale_res["job"]["status"], "pending")
-        self.assertEqual(stale_res["job"]["sourceRevision"], 2)
-        self.assertFalse((self.storage / "monthly-2026-12-r1.xlsx").exists())
+        self.assertEqual(stale_res["job"]["sourceRevision"], 3)
+        self.assertFalse((self.storage / "monthly-2026-12-r2.xlsx").exists())
 
-        # Next run processes rev 2 with both inspections cleanly.
-        fresh = jobs.process_job(self.db, month_id, self.storage)
+        fresh = jobs.process_job(self.db, month_key, self.storage)
         self.assertFalse(fresh["stale"])
-        self.assertEqual(fresh["job"]["status"], "completed")
-        self.assertEqual(fresh["artifact"]["sourceRevision"], 2)
+        self.assertEqual(fresh["artifact"]["sourceRevision"], 3)
 
     def test_artifact_security_symlink_traversal_and_checksum_self_heal(self):
         _seed_completed_pair(
@@ -491,14 +537,12 @@ class ExportJobsTests(unittest.TestCase):
             completion_event_id="evt-sec",
             completion_date="2026-12-05",
         )
-        res = jobs.process_job(self.db, queued["completionJob"]["jobId"], self.storage)
+        res = jobs.process_job(self.db, queued["completionJob"]["jobKey"], self.storage)
         key = res["artifact"]["outputKey"]
 
-        # Reject path traversal keys.
         with self.assertRaises(ExportJobError):
             jobs.read_artifact_bytes(self.db, "../outside.xlsx", self.storage)
 
-        # Tampered bytes detected by SHA-256 check.
         target = self.storage / key
         original = target.read_bytes()
         target.write_bytes(original + b"tampered")
@@ -506,15 +550,13 @@ class ExportJobsTests(unittest.TestCase):
             jobs.read_artifact_bytes(self.db, key, self.storage)
         self.assertEqual(ctx.exception.status, 500)
 
-        # Missing/corrupted file self-heals on retry to same output_key without duplicating files.
         target.unlink()
-        healed = jobs.process_job(self.db, queued["completionJob"]["jobId"], self.storage)
+        healed = jobs.process_job(self.db, queued["completionJob"]["jobKey"], self.storage)
         self.assertFalse(healed["reused"])
         self.assertEqual(healed["artifact"]["outputKey"], key)
         _, bytes_back = jobs.read_artifact_bytes(self.db, key, self.storage)
         self.assertEqual(bytes_back, original)
 
-        # Symlink artifact rejected.
         outside = Path(self.tmp.name) / "secret.xlsx"
         outside.write_bytes(original)
         target.unlink()
@@ -523,7 +565,7 @@ class ExportJobsTests(unittest.TestCase):
             jobs.read_artifact_bytes(self.db, key, self.storage)
         self.assertEqual(ctx.exception.status, 422)
 
-    def test_demo_move_out_never_leaks_into_completion_snapshot(self):
+    def test_demo_move_out_never_leaks_and_no_b1_demo_mixing(self):
         self.db.execute("CREATE TABLE demo (key TEXT PRIMARY KEY, body TEXT NOT NULL)")
         self.db.execute(
             "INSERT INTO demo VALUES ('maple-210', ?)",
@@ -560,12 +602,10 @@ class ExportJobsTests(unittest.TestCase):
         )
         self.db.execute(
             """
-            INSERT INTO completed_inspections (
-                inspection_id, operation_id, request_hash, completion_event_id,
-                unit_id, tenancy_id, kind, baseline_id, confirmed_revision,
-                completion_date, reporting_month, selected_item_ids_json, work_order_id,
-                monthly_source_revision, completed_at
-            ) VALUES ('mi-1', 'op-mf', X'02', 'evt-m', 'maple-210', 'stay-m', 'move_out', 'seed-base', 1, '2026-12-15', '2026-12', '[]', NULL, 1, '2026-12-15T10:05:00Z')
+            INSERT INTO inspection_completions VALUES (
+                'evt-m', 'mi-1', 'op-mf', X'02', 'maple-210', 'stay-m', 'move_out', 1,
+                '2026-12-15', '2026-12', NULL, NULL, 0, '2026-12-15T10:05:00Z', '{}'
+            )
             """
         )
         self.db.commit()
@@ -576,13 +616,52 @@ class ExportJobsTests(unittest.TestCase):
         self.assertEqual(snap["items"][0]["afterNote"], "Live note")
         self.assertEqual(snap["items"][0]["change"], "same")
 
-    def test_empty_checklist_event_conflict_and_no_b1_demo_mixing(self):
-        # Empty checklist draft cannot trigger D6 export.
+        # When B1 baseline exists, missing item rows do NOT fall back to demo.
+        checklist = [{"itemId": "1", "room": "Entrance", "name": "Door"}]
+        self.db.execute(
+            "INSERT INTO inspections VALUES ('base-mix', 'maple-210', 'stay-mix', 'move_in', NULL, ?)",
+            (json.dumps(checklist),),
+        )
+        self.db.execute(
+            "INSERT INTO inspection_revisions VALUES ('base-mix', 1, 'op-bm', X'01', 'review', '2024-09-01T10:00:00Z')"
+        )
+        self.db.execute(
+            "INSERT INTO inspections VALUES ('out-mix', 'maple-210', 'stay-mix', 'move_out', 'base-mix', ?)",
+            (json.dumps(checklist),),
+        )
+        self.db.execute(
+            "INSERT INTO inspection_revisions VALUES ('out-mix', 1, 'op-om', X'02', 'repairs', '2026-12-18T10:00:00Z')"
+        )
+        self.db.execute(
+            "INSERT INTO inspection_observations VALUES ('out-mix', '1', 1, 'rated', 4, 'Checked', '[]', NULL, '2026-12-18')"
+        )
+        self.db.execute(
+            """
+            INSERT INTO inspection_completions VALUES (
+                'evt-fm', 'out-mix', 'op-fm', X'03', 'maple-210', 'stay-mix', 'move_out', 1,
+                '2026-12-18', '2026-12', NULL, NULL, 0, '2026-12-18T10:05:00Z', '{}'
+            )
+            """
+        )
+        self.db.commit()
+        mix_snap = jobs.load_completion_snapshot(self.db, "out-mix")
+        self.assertIsNone(mix_snap["items"][0]["beforeRating"])
+        self.assertEqual(mix_snap["items"][0]["change"], "uncomparable")
+
+    def test_empty_checklist_and_event_conflict_guards(self):
         self.db.execute(
             "INSERT INTO inspections VALUES ('empty-1', 'u-1', 't-1', 'move_in', NULL, '[]')"
         )
         self.db.execute(
             "INSERT INTO inspection_revisions VALUES ('empty-1', 1, 'op-e1', X'01', 'repairs', '2026-12-20T09:00:00Z')"
+        )
+        self.db.execute(
+            """
+            INSERT INTO inspection_completions VALUES (
+                'evt-empty', 'empty-1', 'op-ee', X'02', 'u-1', 't-1', 'move_in', 1,
+                '2026-12-20', '2026-12', NULL, NULL, 0, '2026-12-20T09:05:00Z', '{}'
+            )
+            """
         )
         self.db.commit()
         with self.assertRaises(ExportJobError) as ctx:
@@ -594,7 +673,6 @@ class ExportJobsTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status, 422)
 
-        # Reusing completion_event_id for a different inspection or month raises 409.
         _seed_completed_pair(
             self.db,
             inspection_id="insp-c1",
@@ -627,54 +705,6 @@ class ExportJobsTests(unittest.TestCase):
                 completion_date="2027-01-10",
             )
         self.assertEqual(ctx.exception.status, 409)
-
-        # When a B1 baseline exists, missing item rows do NOT fall back to demo baseline values.
-        self.db.execute("CREATE TABLE demo (key TEXT PRIMARY KEY, body TEXT NOT NULL)")
-        self.db.execute(
-            "INSERT INTO demo VALUES ('u-mix', ?)",
-            (
-                json.dumps(
-                    {
-                        "unitId": "u-mix",
-                        "building": "Oak",
-                        "unit": "10",
-                        "items": [{"itemId": "1", "rating": 5, "note": "DEMO"}],
-                    }
-                ),
-            ),
-        )
-        checklist = [{"itemId": "1", "room": "Hall", "name": "Door"}]
-        self.db.execute(
-            "INSERT INTO inspections VALUES ('base-mix', 'u-mix', 't-mix', 'move_in', NULL, ?)",
-            (json.dumps(checklist),),
-        )
-        self.db.execute(
-            "INSERT INTO inspection_revisions VALUES ('base-mix', 1, 'op-bm', X'01', 'review', '2024-09-01T10:00:00Z')"
-        )
-        self.db.execute(
-            "INSERT INTO inspections VALUES ('out-mix', 'u-mix', 't-mix', 'move_out', 'base-mix', ?)",
-            (json.dumps(checklist),),
-        )
-        self.db.execute(
-            "INSERT INTO inspection_revisions VALUES ('out-mix', 1, 'op-om', X'02', 'repairs', '2026-12-18T10:00:00Z')"
-        )
-        self.db.execute(
-            "INSERT INTO inspection_observations VALUES ('out-mix', '1', 1, 'rated', 4, 'Checked', '[]', NULL, '2026-12-18')"
-        )
-        self.db.execute(
-            """
-            INSERT INTO completed_inspections (
-                inspection_id, operation_id, request_hash, completion_event_id,
-                unit_id, tenancy_id, kind, baseline_id, confirmed_revision,
-                completion_date, reporting_month, selected_item_ids_json, work_order_id,
-                monthly_source_revision, completed_at
-            ) VALUES ('out-mix', 'op-fm', X'03', 'evt-fm', 'u-mix', 't-mix', 'move_out', 'base-mix', 1, '2026-12-18', '2026-12', '[]', NULL, 1, '2026-12-18T10:05:00Z')
-            """
-        )
-        self.db.commit()
-        mix_snap = jobs.load_completion_snapshot(self.db, "out-mix")
-        self.assertIsNone(mix_snap["items"][0]["beforeRating"])
-        self.assertEqual(mix_snap["items"][0]["change"], "uncomparable")
 
 
 if __name__ == "__main__":

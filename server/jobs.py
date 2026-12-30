@@ -1,16 +1,22 @@
 """Durable SQLite export job worker for D6 completion and monthly XLSX workbooks.
 
-Matches P1's ``export_jobs`` table columns verbatim so both modules share one
-durable queue regardless of initialization order. Draft saves never enqueue or
-produce exports. Retries are idempotent and return the same output artifact
-without duplicating files; concurrent monthly updates guard against stale
-worker commits using ``source_revision``.
+Matches ``origin/work/P1`` (``server/orders.py``) schema verbatim:
+- ``export_jobs`` keyed by ``job_key`` (``completion:<eventId>`` / ``monthly:<YYYY-MM>``)
+  with nullable ``inspection_id`` for monthly roll-ups.
+- ``inspection_completions`` as the durable completion ledger.
+- ``work_orders`` (including ``priority`` / ``due_date``) and ``work_order_lines``
+  (keyed by ``position`` with ``media_ids_json`` and nullable ``estimate_cents``).
+
+Draft saves never enqueue or produce exports. Retries are idempotent and return
+the same artifact without duplicating files; concurrent monthly updates guard
+against stale worker commits using ``source_revision``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import os
@@ -35,65 +41,62 @@ JOB_STATUSES = ("pending", "running", "completed", "failed")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS export_jobs (
-    job_id TEXT PRIMARY KEY NOT NULL,
+    job_key TEXT PRIMARY KEY NOT NULL,
     job_kind TEXT NOT NULL CHECK (job_kind IN ('completion_workbook', 'monthly_rollup')),
-    dedupe_key TEXT NOT NULL UNIQUE,
-    inspection_id TEXT NOT NULL,
+    inspection_id TEXT,
+    completion_event_id TEXT,
     reporting_month TEXT NOT NULL CHECK (
         length(reporting_month) = 7
         AND reporting_month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'
     ),
-    completion_event_id TEXT NOT NULL,
-    source_revision INTEGER NOT NULL DEFAULT 1 CHECK (source_revision > 0),
-    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'running', 'completed', 'failed')),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'completed', 'failed')),
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    source_revision INTEGER NOT NULL DEFAULT 1 CHECK (source_revision > 0),
     output_key TEXT,
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS export_artifacts (
     output_key TEXT PRIMARY KEY NOT NULL,
-    job_id TEXT NOT NULL,
+    job_key TEXT NOT NULL,
     job_kind TEXT NOT NULL CHECK (job_kind IN ('completion_workbook', 'monthly_rollup')),
-    dedupe_key TEXT NOT NULL,
     source_revision INTEGER NOT NULL CHECK (source_revision > 0),
     filename TEXT NOT NULL,
     content_type TEXT NOT NULL DEFAULT 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     size_bytes INTEGER NOT NULL CHECK (size_bytes > 0),
     sha256 TEXT NOT NULL,
     superseded INTEGER NOT NULL DEFAULT 0 CHECK (superseded IN (0, 1)),
-    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-    UNIQUE (dedupe_key, source_revision)
+    created_at TEXT NOT NULL,
+    UNIQUE (job_key, source_revision)
 );
 
 CREATE TABLE IF NOT EXISTS export_job_runs (
     run_id TEXT PRIMARY KEY NOT NULL,
-    job_id TEXT NOT NULL,
+    job_key TEXT NOT NULL,
     attempt INTEGER NOT NULL CHECK (attempt > 0),
     source_revision INTEGER NOT NULL CHECK (source_revision > 0),
-    status TEXT NOT NULL CHECK (status IN ('completed', 'failed')),
+    status TEXT NOT NULL CHECK (status IN ('completed', 'failed', 'reclaimed')),
     output_key TEXT,
     error_message TEXT,
-    finished_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    finished_at TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_export_jobs_month_kind
     ON export_jobs (reporting_month, job_kind, status);
-CREATE INDEX IF NOT EXISTS idx_export_artifacts_dedupe
-    ON export_artifacts (dedupe_key, superseded, source_revision);
+CREATE INDEX IF NOT EXISTS idx_export_artifacts_job
+    ON export_artifacts (job_key, superseded, source_revision);
 """
 
 _JOB_COLS = (
-    "job_id",
+    "job_key",
     "job_kind",
-    "dedupe_key",
     "inspection_id",
-    "reporting_month",
     "completion_event_id",
-    "source_revision",
+    "reporting_month",
     "status",
     "attempts",
+    "source_revision",
     "output_key",
     "created_at",
     "updated_at",
@@ -101,9 +104,8 @@ _JOB_COLS = (
 
 _ARTIFACT_COLS = (
     "output_key",
-    "job_id",
+    "job_key",
     "job_kind",
-    "dedupe_key",
     "source_revision",
     "filename",
     "content_type",
@@ -146,6 +148,20 @@ def _write_transaction(db: sqlite3.Connection):
             db.execute(f"PRAGMA foreign_keys = {'ON' if prior_fk else 'OFF'}")
 
 
+def _utc_now_iso(now: datetime | None = None) -> str:
+    stamp = now if now is not None else datetime.now(timezone.utc)
+    if stamp.tzinfo is None:
+        raise ExportJobError("now must be timezone-aware")
+    return stamp.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _parse_iso_utc(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def _row_to_mapping(row: sqlite3.Row | tuple[Any, ...], cols: Sequence[str]) -> dict[str, Any]:
     if isinstance(row, sqlite3.Row):
         return {col: row[col] for col in cols}
@@ -164,15 +180,14 @@ def _table_exists(db: sqlite3.Connection, name: str) -> bool:
 
 def _format_job(data: dict[str, Any]) -> dict[str, Any]:
     return {
-        "jobId": data["job_id"],
+        "jobKey": data["job_key"],
         "jobKind": data["job_kind"],
-        "dedupeKey": data["dedupe_key"],
         "inspectionId": data["inspection_id"],
-        "reportingMonth": data["reporting_month"],
         "completionEventId": data["completion_event_id"],
-        "sourceRevision": data["source_revision"],
+        "reportingMonth": data["reporting_month"],
         "status": data["status"],
         "attempts": data["attempts"],
+        "sourceRevision": data["source_revision"],
         "outputKey": data["output_key"],
         "createdAt": data["created_at"],
         "updatedAt": data["updated_at"],
@@ -182,9 +197,8 @@ def _format_job(data: dict[str, Any]) -> dict[str, Any]:
 def _format_artifact(data: dict[str, Any]) -> dict[str, Any]:
     return {
         "outputKey": data["output_key"],
-        "jobId": data["job_id"],
+        "jobKey": data["job_key"],
         "jobKind": data["job_kind"],
-        "dedupeKey": data["dedupe_key"],
         "sourceRevision": data["source_revision"],
         "filename": data["filename"],
         "contentType": data["content_type"],
@@ -195,13 +209,13 @@ def _format_artifact(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _fetch_job(db: sqlite3.Connection, job_id: str) -> dict[str, Any]:
+def _fetch_job(db: sqlite3.Connection, job_key: str) -> dict[str, Any]:
     row = db.execute(
-        f"SELECT {', '.join(_JOB_COLS)} FROM export_jobs WHERE job_id = ?",
-        (job_id,),
+        f"SELECT {', '.join(_JOB_COLS)} FROM export_jobs WHERE job_key = ?",
+        (job_key,),
     ).fetchone()
     if row is None:
-        raise ExportJobError("Export job not found", status=404, field="job_id")
+        raise ExportJobError("Export job not found", status=404, field="job_key")
     return _row_to_mapping(row, _JOB_COLS)
 
 
@@ -214,13 +228,20 @@ def _resolve_artifact_path(storage_dir: Path, output_key: str) -> Path:
         raise ExportJobError("Symlink export artifacts are not permitted", status=422, field="output_key")
     target = raw_target.resolve()
     if target.parent != root:
-        raise ExportJobError("Refusing to access path outside export storage directory", status=422, field="output_key")
+        raise ExportJobError(
+            "Refusing to access path outside export storage directory",
+            status=422,
+            field="output_key",
+        )
     return target
 
 
 def _output_key_for_job(job: dict[str, Any]) -> tuple[str, str]:
     if job["job_kind"] == "completion_workbook":
-        digest = sha256(job["completion_event_id"].encode("utf-8")).hexdigest()[:16]
+        event_id = job["completion_event_id"]
+        if not valid_opaque_id(event_id):
+            raise ExportJobError("Completion export job is missing completion_event_id", status=422)
+        digest = sha256(event_id.encode("utf-8")).hexdigest()[:16]
         key = f"completion-{digest}.xlsx"
         filename = f"inspection-{job['reporting_month']}-{digest[:8]}.xlsx"
         return key, filename
@@ -242,6 +263,10 @@ def _atomic_write_bytes(storage_dir: Path, output_key: str, content: bytes) -> s
             handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
         os.replace(tmp_path, target)
     except Exception:
         if tmp_path.exists():
@@ -270,9 +295,10 @@ def enqueue_completion_exports(
 ) -> dict[str, Any]:
     """Queue D6 completion + monthly jobs for a completed inspection (never drafts).
 
-    When B1 tables are installed, confirms the inspection exists and every item
-    is rated before enqueuing. Calling again with the same ``completion_event_id``
-    is idempotent and leaves the existing jobs and monthly revision intact.
+    When B1 tables are installed, confirms the inspection exists, has a non-empty
+    checklist, and has zero unrated items. When P1's ``inspection_completions``
+    table exists, confirms ``completion_event_id`` exists so foreign keys hold.
+    Calling again with the same ``completion_event_id`` is idempotent.
     """
     if not valid_opaque_id(inspection_id):
         raise ExportJobError("inspection_id must be a valid opaque ID", field="inspection_id")
@@ -282,10 +308,29 @@ def enqueue_completion_exports(
         raise ExportJobError("completion_date must be a valid ISO YYYY-MM-DD date", field="completion_date")
     reporting_month = completion_date[:7]
 
-    completion_dedupe = f"completion:{completion_event_id}"
-    monthly_dedupe = f"monthly:{reporting_month}"
+    completion_key = f"completion:{completion_event_id}"
+    monthly_key = f"monthly:{reporting_month}"
+    now_iso = _utc_now_iso()
 
     with _write_transaction(db):
+        if _table_exists(db, "inspection_completions"):
+            comp_row = db.execute(
+                "SELECT inspection_id, reporting_month FROM inspection_completions WHERE completion_event_id = ?",
+                (completion_event_id,),
+            ).fetchone()
+            if comp_row is None:
+                raise ExportJobError(
+                    "Completion record not found in inspection_completions",
+                    status=404,
+                    field="completion_event_id",
+                )
+            if str(comp_row[0]) != inspection_id or str(comp_row[1]) != reporting_month:
+                raise ExportJobError(
+                    "completion_event_id does not match inspection_id or reporting_month",
+                    status=409,
+                    field="completion_event_id",
+                )
+
         if (
             _table_exists(db, "inspections")
             and _table_exists(db, "inspection_revisions")
@@ -301,10 +346,18 @@ def enqueue_completion_exports(
                 (inspection_id,),
             ).fetchone()
             if latest is None:
-                raise ExportJobError("Inspection not found; cannot enqueue export", status=404, field="inspection_id")
+                raise ExportJobError(
+                    "Inspection not found; cannot enqueue export",
+                    status=404,
+                    field="inspection_id",
+                )
             checklist = json.loads(latest[0])
             if not checklist:
-                raise ExportJobError("Empty checklist cannot trigger D6 exports", status=422, field="inspection_id")
+                raise ExportJobError(
+                    "Empty checklist cannot trigger D6 exports",
+                    status=422,
+                    field="inspection_id",
+                )
             revision = latest[1]
             rated_ids = {
                 row[0]
@@ -331,8 +384,8 @@ def enqueue_completion_exports(
                 )
 
         existing_completion = db.execute(
-            f"SELECT {', '.join(_JOB_COLS)} FROM export_jobs WHERE dedupe_key = ?",
-            (completion_dedupe,),
+            f"SELECT {', '.join(_JOB_COLS)} FROM export_jobs WHERE job_key = ?",
+            (completion_key,),
         ).fetchone()
         if existing_completion is not None:
             comp_job = _row_to_mapping(existing_completion, _JOB_COLS)
@@ -346,8 +399,8 @@ def enqueue_completion_exports(
                     field="completion_event_id",
                 )
             month_row = db.execute(
-                f"SELECT {', '.join(_JOB_COLS)} FROM export_jobs WHERE dedupe_key = ?",
-                (monthly_dedupe,),
+                f"SELECT {', '.join(_JOB_COLS)} FROM export_jobs WHERE job_key = ?",
+                (monthly_key,),
             ).fetchone()
             month_job = _row_to_mapping(month_row, _JOB_COLS) if month_row is not None else None
             return {
@@ -356,44 +409,37 @@ def enqueue_completion_exports(
                 "monthlyJob": _format_job(month_job) if month_job else None,
             }
 
-        comp_job_id = f"job-{uuid4().hex[:16]}"
         db.execute(
             """
             INSERT INTO export_jobs (
-                job_id, job_kind, dedupe_key, inspection_id, reporting_month,
-                completion_event_id, source_revision, status, attempts, output_key
-            ) VALUES (?, 'completion_workbook', ?, ?, ?, ?, 1, 'pending', 0, NULL)
+                job_key, job_kind, inspection_id, completion_event_id,
+                reporting_month, status, attempts, source_revision,
+                output_key, created_at, updated_at
+            ) VALUES (?, 'completion_workbook', ?, ?, ?, 'pending', 0, 1, NULL, ?, ?)
             """,
-            (comp_job_id, completion_dedupe, inspection_id, reporting_month, completion_event_id),
+            (completion_key, inspection_id, completion_event_id, reporting_month, now_iso, now_iso),
         )
-        month_job_id = f"job-{uuid4().hex[:16]}"
         db.execute(
             """
             INSERT INTO export_jobs (
-                job_id, job_kind, dedupe_key, inspection_id, reporting_month,
-                completion_event_id, source_revision, status, attempts, output_key
-            ) VALUES (?, 'monthly_rollup', ?, ?, ?, ?, 1, 'pending', 0, NULL)
-            ON CONFLICT (dedupe_key) DO UPDATE SET
-                inspection_id = excluded.inspection_id,
+                job_key, job_kind, inspection_id, completion_event_id,
+                reporting_month, status, attempts, source_revision,
+                output_key, created_at, updated_at
+            ) VALUES (?, 'monthly_rollup', NULL, ?, ?, 'pending', 0, 1, NULL, ?, ?)
+            ON CONFLICT (job_key) DO UPDATE SET
                 completion_event_id = excluded.completion_event_id,
-                source_revision = export_jobs.source_revision + 1,
                 status = 'pending',
                 attempts = 0,
+                source_revision = export_jobs.source_revision + 1,
                 output_key = NULL,
-                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                updated_at = excluded.updated_at
             """,
-            (month_job_id, monthly_dedupe, inspection_id, reporting_month, completion_event_id),
+            (monthly_key, completion_event_id, reporting_month, now_iso, now_iso),
         )
-        comp_job = _fetch_job(db, comp_job_id)
-        month_row = db.execute(
-            f"SELECT {', '.join(_JOB_COLS)} FROM export_jobs WHERE dedupe_key = ?",
-            (monthly_dedupe,),
-        ).fetchone()
-        month_job = _row_to_mapping(month_row, _JOB_COLS)
         return {
             "reused": False,
-            "completionJob": _format_job(comp_job),
-            "monthlyJob": _format_job(month_job),
+            "completionJob": _format_job(_fetch_job(db, completion_key)),
+            "monthlyJob": _format_job(_fetch_job(db, monthly_key)),
         }
 
 
@@ -466,78 +512,79 @@ def _load_b1_observations(
 
 
 def load_completion_snapshot(db: sqlite3.Connection, inspection_id: str) -> dict[str, Any]:
-    """Build a completion snapshot from P1 + B1 tables (plus unit metadata from demo)."""
-    if not _table_exists(db, "completed_inspections"):
-        raise ExportJobError("completed_inspections table is not initialized", status=500)
+    """Build a completion snapshot from P1 ``inspection_completions`` + B1 tables."""
+    if not _table_exists(db, "inspection_completions"):
+        raise ExportJobError("inspection_completions table is not initialized", status=500)
     cols = (
-        "inspection_id",
         "completion_event_id",
+        "inspection_id",
         "unit_id",
         "tenancy_id",
         "kind",
-        "baseline_id",
         "confirmed_revision",
         "completion_date",
         "reporting_month",
-        "selected_item_ids_json",
         "work_order_id",
+        "selected_count",
         "completed_at",
+        "receipt_json",
     )
     row = db.execute(
-        f"SELECT {', '.join(cols)} FROM completed_inspections WHERE inspection_id = ?",
+        f"SELECT {', '.join(cols)} FROM inspection_completions WHERE inspection_id = ?",
         (inspection_id,),
     ).fetchone()
     if row is None:
         raise ExportJobError(f"Completed inspection {inspection_id!r} not found", status=404)
     comp = _row_to_mapping(row, cols)
-    selected_ids = set(json.loads(comp["selected_item_ids_json"]))
+    receipt = json.loads(comp["receipt_json"]) if comp["receipt_json"] else {}
     demo_meta = _load_demo_unit_meta(db, comp["unit_id"])
 
     checklist: list[dict[str, Any]] = []
+    baseline_id: str | None = receipt.get("baselineId")
     if _table_exists(db, "inspections"):
         insp_row = db.execute(
-            "SELECT checklist_json FROM inspections WHERE inspection_id = ?",
+            "SELECT checklist_json, baseline_id FROM inspections WHERE inspection_id = ?",
             (inspection_id,),
         ).fetchone()
         if insp_row is not None:
             checklist = json.loads(insp_row[0])
+            baseline_id = insp_row[1]
 
     current_obs = _load_b1_observations(db, inspection_id, comp["confirmed_revision"])
     has_b1_baseline = False
-    if comp["baseline_id"] is not None and _table_exists(db, "inspections"):
+    if baseline_id is not None and _table_exists(db, "inspections"):
         has_b1_baseline = (
             db.execute(
                 "SELECT 1 FROM inspections WHERE inspection_id = ?",
-                (comp["baseline_id"],),
+                (baseline_id,),
             ).fetchone()
             is not None
         )
-    baseline_obs = (
-        _load_b1_observations(db, comp["baseline_id"], None)
-        if has_b1_baseline
-        else {}
-    )
+    baseline_obs = _load_b1_observations(db, baseline_id, None) if has_b1_baseline else {}
     demo_baseline_items = demo_meta.get("baselineItems", {})
 
     work_order_status: str | None = None
+    work_order_priority: str | None = None
     order_lines: dict[str, dict[str, Any]] = {}
     if comp["work_order_id"] is not None and _table_exists(db, "work_orders"):
         wo_row = db.execute(
-            "SELECT status FROM work_orders WHERE work_order_id = ?",
+            "SELECT status, priority FROM work_orders WHERE work_order_id = ?",
             (comp["work_order_id"],),
         ).fetchone()
         if wo_row is not None:
             work_order_status = wo_row[0]
+            work_order_priority = wo_row[1]
         if _table_exists(db, "work_order_lines"):
             line_cols = (
+                "position",
                 "item_id",
-                "line_id",
                 "room",
                 "name",
                 "action",
                 "before_rating",
                 "after_rating",
                 "note",
+                "media_ids_json",
                 "final_label",
                 "source",
                 "estimate_cents",
@@ -548,6 +595,12 @@ def load_completion_snapshot(db: sqlite3.Connection, inspection_id: str) -> dict
             ).fetchall():
                 ldata = _row_to_mapping(lrow, line_cols)
                 order_lines[str(ldata["item_id"])] = ldata
+
+    selected_ids = set(order_lines.keys())
+    if not selected_ids and isinstance(receipt.get("workOrder"), dict):
+        for rline in receipt["workOrder"].get("lines", []):
+            if isinstance(rline, dict) and rline.get("itemId") is not None:
+                selected_ids.add(str(rline["itemId"]))
 
     items: list[dict[str, Any]] = []
     for entry in checklist:
@@ -578,8 +631,8 @@ def load_completion_snapshot(db: sqlite3.Connection, inspection_id: str) -> dict
                 "finalLabel": after.get("finalLabel"),
                 "observationDate": after.get("observationDate"),
                 "mediaCount": len(after.get("mediaIds", [])),
-                "selectedForRepair": item_id in selected_ids,
-                "lineId": line["line_id"] if line else None,
+                "selectedForRepair": line is not None,
+                "lineId": f"{comp['work_order_id']}:{line['position']}" if line else None,
                 "repairAction": line["action"] if line else None,
                 "repairSource": line["source"] if line else None,
                 "estimateCents": line["estimate_cents"] if line else None,
@@ -590,6 +643,7 @@ def load_completion_snapshot(db: sqlite3.Connection, inspection_id: str) -> dict
         for item_id, line in order_lines.items():
             before_r = line["before_rating"] if comp["kind"] == "move_out" else None
             after_r = line["after_rating"]
+            media_ids = json.loads(line["media_ids_json"]) if line["media_ids_json"] else []
             items.append(
                 {
                     "itemId": item_id,
@@ -603,9 +657,9 @@ def load_completion_snapshot(db: sqlite3.Connection, inspection_id: str) -> dict
                     "change": compare_ratings(before_r, after_r) if comp["kind"] == "move_out" else None,
                     "finalLabel": line["final_label"],
                     "observationDate": None,
-                    "mediaCount": 0,
+                    "mediaCount": len(media_ids),
                     "selectedForRepair": True,
-                    "lineId": line["line_id"],
+                    "lineId": f"{comp['work_order_id']}:{line['position']}",
                     "repairAction": line["action"],
                     "repairSource": line["source"],
                     "estimateCents": line["estimate_cents"],
@@ -620,13 +674,14 @@ def load_completion_snapshot(db: sqlite3.Connection, inspection_id: str) -> dict
         "unit": demo_meta.get("unit") or "",
         "tenancyId": comp["tenancy_id"],
         "kind": comp["kind"],
-        "baselineId": comp["baseline_id"],
+        "baselineId": baseline_id,
         "confirmedRevision": comp["confirmed_revision"],
         "completionDate": comp["completion_date"],
         "reportingMonth": comp["reporting_month"],
         "completedAt": comp["completed_at"],
         "workOrderId": comp["work_order_id"],
         "workOrderStatus": work_order_status,
+        "workOrderPriority": work_order_priority,
         "items": items,
     }
 
@@ -640,11 +695,11 @@ def load_month_snapshots(
     """Load every completed inspection strictly belonging to reporting_month."""
     if not valid_month(reporting_month):
         raise ExportJobError("reporting_month must be YYYY-MM", field="reporting_month")
-    if not _table_exists(db, "completed_inspections"):
-        raise ExportJobError("completed_inspections table is not initialized", status=500)
+    if not _table_exists(db, "inspection_completions"):
+        raise ExportJobError("inspection_completions table is not initialized", status=500)
     rows = db.execute(
         """
-        SELECT inspection_id FROM completed_inspections
+        SELECT inspection_id FROM inspection_completions
         WHERE reporting_month = ?
         ORDER BY completion_date, inspection_id
         """,
@@ -666,7 +721,7 @@ def _cleanup_superseded_files(storage_dir: Path, stale_keys: Sequence[str]) -> N
 
 def process_job(
     db: sqlite3.Connection,
-    job_id: str,
+    job_key: str,
     storage_dir: Path,
     *,
     snapshot_loader: Callable[[sqlite3.Connection, str], dict[str, Any]] | None = None,
@@ -674,18 +729,17 @@ def process_job(
     generated_at: str | None = None,
 ) -> dict[str, Any]:
     """Execute one export job idempotently with stale-revision commit protection."""
-    if not valid_opaque_id(job_id):
-        raise ExportJobError("job_id must be a valid opaque ID", field="job_id")
+    if not valid_opaque_id(job_key):
+        raise ExportJobError("job_key must be a valid opaque ID", field="job_key")
     storage_path = Path(storage_dir).resolve()
 
-    # Step 1: Atomically inspect/claim job.
     reused_artifact: dict[str, Any] | None = None
     claimed_job: dict[str, Any] | None = None
     with _write_transaction(db):
-        job = _fetch_job(db, job_id)
+        job = _fetch_job(db, job_key)
         if job["status"] == "completed" and job["output_key"] is not None:
             art_row = db.execute(
-                f"SELECT {', '.join(_ARTIFACT_COLS)} FROM export_artifacts WHERE output_key = ?",
+                f"SELECT {', '.join(_ARTIFACT_COLS)} FROM export_artifacts WHERE output_key = ? AND superseded = 0",
                 (job["output_key"],),
             ).fetchone()
             if art_row is not None:
@@ -696,7 +750,7 @@ def process_job(
                     reused_artifact = art
         if reused_artifact is None:
             if job["status"] == "running":
-                raise ExportJobError("Export job is currently running", status=409, field="job_id")
+                raise ExportJobError("Export job is currently running", status=409, field="job_key")
             if job["status"] == "failed":
                 return {
                     "reused": False,
@@ -704,39 +758,36 @@ def process_job(
                     "job": _format_job(job),
                     "artifact": None,
                 }
-            # Also check if a prior attempt already wrote the exact revision artifact.
             prior_row = db.execute(
                 f"""
                 SELECT {', '.join(_ARTIFACT_COLS)} FROM export_artifacts
-                WHERE dedupe_key = ? AND source_revision = ?
+                WHERE job_key = ? AND source_revision = ? AND superseded = 0
                 """,
-                (job["dedupe_key"], job["source_revision"]),
+                (job["job_key"], job["source_revision"]),
             ).fetchone()
             if prior_row is not None:
                 prior = _row_to_mapping(prior_row, _ARTIFACT_COLS)
                 if _verify_file_digest(storage_path, prior["output_key"], prior["sha256"]):
+                    now_iso = _utc_now_iso()
                     db.execute(
                         """
                         UPDATE export_jobs
-                        SET status = 'completed',
-                            output_key = ?,
-                            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                        WHERE job_id = ? AND source_revision = ?
+                        SET status = 'completed', output_key = ?, updated_at = ?
+                        WHERE job_key = ? AND source_revision = ?
                         """,
-                        (prior["output_key"], job_id, job["source_revision"]),
+                        (prior["output_key"], now_iso, job_key, job["source_revision"]),
                     )
                     reused_artifact = prior
             if reused_artifact is None:
                 new_attempts = job["attempts"] + 1
+                now_iso = _utc_now_iso()
                 db.execute(
                     """
                     UPDATE export_jobs
-                    SET status = 'running',
-                        attempts = ?,
-                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                    WHERE job_id = ?
+                    SET status = 'running', attempts = ?, updated_at = ?
+                    WHERE job_key = ?
                     """,
-                    (new_attempts, job_id),
+                    (new_attempts, now_iso, job_key),
                 )
                 claimed_job = {**job, "status": "running", "attempts": new_attempts}
 
@@ -744,7 +795,7 @@ def process_job(
         return {
             "reused": True,
             "stale": False,
-            "job": _format_job(_fetch_job(db, job_id)),
+            "job": _format_job(_fetch_job(db, job_key)),
             "artifact": _format_artifact(reused_artifact),
         }
 
@@ -753,14 +804,19 @@ def process_job(
     claimed_attempt = claimed_job["attempts"]
     output_key, filename = _output_key_for_job(claimed_job)
 
-    # Step 2: Build workbook and write atomically outside the DB write lock.
     try:
         if claimed_job["job_kind"] == "completion_workbook":
+            if not valid_opaque_id(claimed_job["inspection_id"]):
+                raise ExportJobError("Completion export job is missing inspection_id", status=422)
             loader = snapshot_loader or load_completion_snapshot
             snapshot = loader(db, claimed_job["inspection_id"])
-            if snapshot.get("completionEventId") != claimed_job["completion_event_id"]:
+            if (
+                snapshot.get("completionEventId") != claimed_job["completion_event_id"]
+                or snapshot.get("inspectionId") != claimed_job["inspection_id"]
+                or snapshot.get("reportingMonth") != claimed_job["reporting_month"]
+            ):
                 raise ExportJobError(
-                    "Snapshot completionEventId does not match queued export job",
+                    "Snapshot metadata does not match queued export job",
                     status=409,
                 )
             content = build_completion_workbook_bytes(snapshot)
@@ -780,43 +836,53 @@ def process_job(
         digest = _atomic_write_bytes(storage_path, output_key, content)
     except Exception as exc:
         err_text = str(exc)[:500]
+        fail_iso = _utc_now_iso()
         with _write_transaction(db):
-            current = _fetch_job(db, job_id)
-            if current["source_revision"] == claimed_rev and current["status"] == "running":
+            current = _fetch_job(db, job_key)
+            if (
+                current["source_revision"] == claimed_rev
+                and current["attempts"] == claimed_attempt
+                and current["status"] == "running"
+            ):
                 db.execute(
                     """
                     UPDATE export_jobs
-                    SET status = 'failed',
-                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                    WHERE job_id = ? AND source_revision = ?
+                    SET status = 'failed', updated_at = ?
+                    WHERE job_key = ? AND source_revision = ? AND attempts = ?
                     """,
-                    (job_id, claimed_rev),
+                    (fail_iso, job_key, claimed_rev, claimed_attempt),
                 )
             db.execute(
                 """
                 INSERT INTO export_job_runs (
-                    run_id, job_id, attempt, source_revision, status, output_key, error_message
-                ) VALUES (?, ?, ?, ?, 'failed', NULL, ?)
+                    run_id, job_key, attempt, source_revision, status, output_key, error_message, finished_at
+                ) VALUES (?, ?, ?, ?, 'failed', NULL, ?, ?)
                 """,
-                (f"run-{uuid4().hex[:16]}", job_id, claimed_attempt, claimed_rev, err_text),
+                (f"run-{uuid4().hex[:16]}", job_key, claimed_attempt, claimed_rev, err_text, fail_iso),
             )
         raise
 
-    # Step 3: Commit only if source_revision did not advance while rendering.
     stale = False
+    delete_own_output = False
     stale_keys: list[str] = []
     committed_artifact: dict[str, Any] | None = None
+    done_iso = _utc_now_iso()
     with _write_transaction(db):
-        current = _fetch_job(db, job_id)
-        if current["source_revision"] != claimed_rev or current["status"] != "running":
+        current = _fetch_job(db, job_key)
+        if (
+            current["source_revision"] != claimed_rev
+            or current["attempts"] != claimed_attempt
+            or current["status"] != "running"
+        ):
             stale = True
+            delete_own_output = current["output_key"] != output_key
         else:
             stale_rows = db.execute(
                 """
                 SELECT output_key FROM export_artifacts
-                WHERE dedupe_key = ? AND source_revision < ? AND superseded = 0
+                WHERE job_key = ? AND source_revision < ? AND superseded = 0
                 """,
-                (claimed_job["dedupe_key"], claimed_rev),
+                (job_key, claimed_rev),
             ).fetchall()
             stale_keys = [str(r[0]) for r in stale_rows]
             if stale_keys:
@@ -824,54 +890,52 @@ def process_job(
                     """
                     UPDATE export_artifacts
                     SET superseded = 1
-                    WHERE dedupe_key = ? AND source_revision < ?
+                    WHERE job_key = ? AND source_revision < ?
                     """,
-                    (claimed_job["dedupe_key"], claimed_rev),
+                    (job_key, claimed_rev),
                 )
             db.execute(
                 """
                 INSERT INTO export_artifacts (
-                    output_key, job_id, job_kind, dedupe_key, source_revision,
-                    filename, content_type, size_bytes, sha256, superseded
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    output_key, job_key, job_kind, source_revision,
+                    filename, content_type, size_bytes, sha256, superseded, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 ON CONFLICT (output_key) DO UPDATE SET
-                    job_id = excluded.job_id,
+                    job_key = excluded.job_key,
                     source_revision = excluded.source_revision,
                     filename = excluded.filename,
                     size_bytes = excluded.size_bytes,
                     sha256 = excluded.sha256,
                     superseded = 0,
-                    created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    created_at = excluded.created_at
                 """,
                 (
                     output_key,
-                    job_id,
+                    job_key,
                     claimed_job["job_kind"],
-                    claimed_job["dedupe_key"],
                     claimed_rev,
                     filename,
                     WORKBOOK_CONTENT_TYPE,
                     len(content),
                     digest,
+                    done_iso,
                 ),
             )
             db.execute(
                 """
                 UPDATE export_jobs
-                SET status = 'completed',
-                    output_key = ?,
-                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                WHERE job_id = ? AND source_revision = ?
+                SET status = 'completed', output_key = ?, updated_at = ?
+                WHERE job_key = ? AND source_revision = ?
                 """,
-                (output_key, job_id, claimed_rev),
+                (output_key, done_iso, job_key, claimed_rev),
             )
             db.execute(
                 """
                 INSERT INTO export_job_runs (
-                    run_id, job_id, attempt, source_revision, status, output_key, error_message
-                ) VALUES (?, ?, ?, ?, 'completed', ?, NULL)
+                    run_id, job_key, attempt, source_revision, status, output_key, error_message, finished_at
+                ) VALUES (?, ?, ?, ?, 'completed', ?, NULL, ?)
                 """,
-                (f"run-{uuid4().hex[:16]}", job_id, claimed_attempt, claimed_rev, output_key),
+                (f"run-{uuid4().hex[:16]}", job_key, claimed_attempt, claimed_rev, output_key, done_iso),
             )
             art_row = db.execute(
                 f"SELECT {', '.join(_ARTIFACT_COLS)} FROM export_artifacts WHERE output_key = ?",
@@ -879,7 +943,7 @@ def process_job(
             ).fetchone()
             committed_artifact = _row_to_mapping(art_row, _ARTIFACT_COLS)
 
-    if stale:
+    if stale and delete_own_output:
         _cleanup_superseded_files(storage_path, [output_key])
     elif stale_keys:
         _cleanup_superseded_files(storage_path, stale_keys)
@@ -887,31 +951,75 @@ def process_job(
     return {
         "reused": False,
         "stale": stale,
-        "job": _format_job(_fetch_job(db, job_id)),
+        "job": _format_job(_fetch_job(db, job_key)),
         "artifact": _format_artifact(committed_artifact) if committed_artifact else None,
     }
 
 
-def retry_failed_job(db: sqlite3.Connection, job_id: str) -> dict[str, Any]:
-    """Reset a failed job back to pending while keeping its dedupe key and revision."""
-    if not valid_opaque_id(job_id):
-        raise ExportJobError("job_id must be a valid opaque ID", field="job_id")
+def retry_failed_job(db: sqlite3.Connection, job_key: str) -> dict[str, Any]:
+    """Reset a failed job back to pending while keeping its job_key and revision."""
+    if not valid_opaque_id(job_key):
+        raise ExportJobError("job_key must be a valid opaque ID", field="job_key")
     with _write_transaction(db):
-        job = _fetch_job(db, job_id)
+        job = _fetch_job(db, job_key)
         if job["status"] == "completed":
             return _format_job(job)
         if job["status"] == "running":
-            raise ExportJobError("Cannot retry a job that is currently running", status=409, field="job_id")
+            raise ExportJobError(
+                "Cannot retry a job that is currently running",
+                status=409,
+                field="job_key",
+            )
         db.execute(
-            """
-            UPDATE export_jobs
-            SET status = 'pending',
-                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-            WHERE job_id = ?
-            """,
-            (job_id,),
+            "UPDATE export_jobs SET status = 'pending', updated_at = ? WHERE job_key = ?",
+            (_utc_now_iso(), job_key),
         )
-        return _format_job(_fetch_job(db, job_id))
+        return _format_job(_fetch_job(db, job_key))
+
+
+def reclaim_stale_running_jobs(
+    db: sqlite3.Connection,
+    *,
+    older_than_seconds: int = 300,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Recover jobs stranded in 'running' after a worker crash without losing revision."""
+    if type(older_than_seconds) is not int or older_than_seconds < 0:
+        raise ExportJobError("older_than_seconds must be a non-negative integer", field="older_than_seconds")
+    now_dt = now.astimezone(timezone.utc) if now is not None else datetime.now(timezone.utc)
+    if now is not None and now.tzinfo is None:
+        raise ExportJobError("now must be timezone-aware")
+    cutoff = now_dt - timedelta(seconds=older_than_seconds)
+    now_iso = _utc_now_iso(now_dt)
+
+    reclaimed: list[dict[str, Any]] = []
+    with _write_transaction(db):
+        rows = db.execute(
+            f"SELECT {', '.join(_JOB_COLS)} FROM export_jobs WHERE status = 'running'"
+        ).fetchall()
+        for row in rows:
+            job = _row_to_mapping(row, _JOB_COLS)
+            if _parse_iso_utc(job["updated_at"]) <= cutoff:
+                db.execute(
+                    "UPDATE export_jobs SET status = 'pending', updated_at = ? WHERE job_key = ?",
+                    (now_iso, job["job_key"]),
+                )
+                db.execute(
+                    """
+                    INSERT INTO export_job_runs (
+                        run_id, job_key, attempt, source_revision, status, output_key, error_message, finished_at
+                    ) VALUES (?, ?, ?, ?, 'reclaimed', NULL, 'Recovered stale running job', ?)
+                    """,
+                    (
+                        f"run-{uuid4().hex[:16]}",
+                        job["job_key"],
+                        max(1, job["attempts"]),
+                        job["source_revision"],
+                        now_iso,
+                    ),
+                )
+                reclaimed.append(_format_job(_fetch_job(db, job["job_key"])))
+    return reclaimed
 
 
 def process_pending_jobs(
@@ -928,9 +1036,9 @@ def process_pending_jobs(
         raise ExportJobError("limit must be a positive integer", field="limit")
     rows = db.execute(
         """
-        SELECT job_id FROM export_jobs
+        SELECT job_key FROM export_jobs
         WHERE status = 'pending'
-        ORDER BY created_at, job_id
+        ORDER BY created_at, job_key
         LIMIT ?
         """,
         (limit,),
@@ -938,12 +1046,12 @@ def process_pending_jobs(
     results: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     for row in rows:
-        jid = str(row[0])
+        key = str(row[0])
         try:
             results.append(
                 process_job(
                     db,
-                    jid,
+                    key,
                     storage_dir,
                     snapshot_loader=snapshot_loader,
                     month_loader=month_loader,
@@ -951,15 +1059,15 @@ def process_pending_jobs(
                 )
             )
         except Exception as exc:
-            errors.append({"jobId": jid, "error": str(exc)})
+            errors.append({"jobKey": key, "error": str(exc)})
     return {"processed": results, "errors": errors}
 
 
-def get_job(db: sqlite3.Connection, job_id: str) -> dict[str, Any]:
+def get_job(db: sqlite3.Connection, job_key: str) -> dict[str, Any]:
     """Return one export job record or raise 404."""
-    if not valid_opaque_id(job_id):
-        raise ExportJobError("job_id must be a valid opaque ID", field="job_id")
-    return _format_job(_fetch_job(db, job_id))
+    if not valid_opaque_id(job_key):
+        raise ExportJobError("job_key must be a valid opaque ID", field="job_key")
+    return _format_job(_fetch_job(db, job_key))
 
 
 def list_jobs(
@@ -989,7 +1097,7 @@ def list_jobs(
         params.append(status)
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = db.execute(
-        f"SELECT {', '.join(_JOB_COLS)} FROM export_jobs {where} ORDER BY created_at, job_id",
+        f"SELECT {', '.join(_JOB_COLS)} FROM export_jobs {where} ORDER BY created_at, job_key",
         params,
     ).fetchall()
     return [_format_job(_row_to_mapping(r, _JOB_COLS)) for r in rows]
@@ -1011,15 +1119,17 @@ def get_artifact(db: sqlite3.Connection, output_key: str) -> dict[str, Any]:
 def list_artifacts(
     db: sqlite3.Connection,
     *,
-    dedupe_key: str | None = None,
+    job_key: str | None = None,
     include_superseded: bool = False,
 ) -> list[dict[str, Any]]:
     """List export artifact metadata records."""
     clauses: list[str] = []
     params: list[Any] = []
-    if dedupe_key is not None:
-        clauses.append("dedupe_key = ?")
-        params.append(dedupe_key)
+    if job_key is not None:
+        if not valid_opaque_id(job_key):
+            raise ExportJobError("job_key must be a valid opaque ID", field="job_key")
+        clauses.append("job_key = ?")
+        params.append(job_key)
     if not include_superseded:
         clauses.append("superseded = 0")
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""

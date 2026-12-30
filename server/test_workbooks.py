@@ -572,11 +572,122 @@ class WorkbookTests(unittest.TestCase):
         finally:
             wb.close()
 
-        # Leading whitespace/tab/control chars are neutralized too.
+        # Leading whitespace/tab/BOM/control chars are neutralized too.
         self.assertEqual(workbooks.sanitize_excel_text("  =1+1"), "'  =1+1")
         self.assertEqual(workbooks.sanitize_excel_text("\t@SUM(A1)"), "'\t@SUM(A1)")
         self.assertEqual(workbooks.sanitize_excel_text("\x00-1+1"), "'-1+1")
+        self.assertEqual(workbooks.sanitize_excel_text("\ufeff=1+1"), "'\ufeff=1+1")
         self.assertEqual(workbooks.sanitize_excel_text("Plain note"), "Plain note")
+
+    def test_malformed_xml_interior_blank_header_move_out_toggle_and_snapshot_invariants(self):
+        # Malformed xl/workbook.xml returns clean 422 WorkbookError (not ParseError 500).
+        bad_xml = io.BytesIO()
+        with ZipFile(bad_xml, "w") as z:
+            z.writestr("[Content_Types].xml", "<Types/>")
+            z.writestr("xl/workbook.xml", "<workbook><unclosed>")
+        with self.assertRaises(WorkbookError) as ctx:
+            workbooks.preview_import(bad_xml.getvalue(), unit_id="u-1", tenancy_id="t-1")
+        self.assertEqual(ctx.exception.status, 422)
+
+        # Dot segment in zip member name rejected.
+        dot_zip = io.BytesIO()
+        with ZipFile(dot_zip, "w") as z:
+            z.writestr("[Content_Types].xml", "<Types/>")
+            z.writestr("./xl/workbook.xml", "<workbook/>")
+            z.writestr("xl/workbook.xml", "<workbook/>")
+        with self.assertRaises(WorkbookError) as ctx:
+            workbooks.preview_import(dot_zip.getvalue(), unit_id="u-1", tenancy_id="t-1")
+        self.assertEqual(ctx.exception.status, 422)
+
+        # Sparse wide column (XFD1) triggers clean column_limit_exceeded instead of OOM.
+        wide_wb = Workbook()
+        wide_ws = wide_wb.active
+        wide_ws.title = "Move-in"
+        wide_ws.cell(row=1, column=1, value="Item")
+        wide_ws.cell(row=1, column=100, value="TooWide")
+        wide_buf = io.BytesIO()
+        wide_wb.save(wide_buf)
+        wide_prev = workbooks.preview_import(wide_buf.getvalue(), unit_id="u-1", tenancy_id="t-1")
+        self.assertFalse(wide_prev["valid"])
+        self.assertTrue(any(e["code"] == "column_limit_exceeded" for e in wide_prev["errors"]))
+
+        # Interior blank header column is explicitly flagged.
+        blank_hdr = _xlsx_bytes(
+            {
+                "Move-in": [
+                    ["Item", None, "Room", "What to check", "Age at move-in", "Rating (1 to 5)", "Note"],
+                    [1, "hidden", "Hall", "Door", "1 year", 4, ""],
+                ]
+            }
+        )
+        bh_prev = workbooks.preview_import(blank_hdr, unit_id="u-1", tenancy_id="t-1")
+        self.assertFalse(bh_prev["valid"])
+        self.assertTrue(any(e["code"] == "missing_column_header" and e["column"] == "B" for e in bh_prev["errors"]))
+
+        # Same portfolio bytes first imported without Move-out, then retried with include_move_out=True conflicts (409).
+        pf = _xlsx_bytes(
+            {
+                "Units": [
+                    list(workbooks.PORTFOLIO_UNIT_COLUMNS),
+                    ["u-1", "Oak", "101", "2026-01-01", "2026-12-01", "Moved out"],
+                ],
+                "Move-in": [
+                    list(workbooks.PORTFOLIO_MOVE_IN_COLUMNS),
+                    ["u-1", 1, "Hall", "Floor", "2 years", 4, ""],
+                ],
+                "Move-out": [
+                    list(workbooks.PORTFOLIO_MOVE_OUT_COLUMNS),
+                    ["u-1", 1, "Hall", "Floor", 3, "Scuffed"],
+                ],
+            }
+        )
+        workbooks.commit_import(self.db, pf, tenancy_map={"u-1": "t-pf"}, include_move_out=False)
+        with self.assertRaises(WorkbookError) as ctx:
+            workbooks.commit_import(self.db, pf, tenancy_map={"u-1": "t-pf"}, include_move_out=True)
+        self.assertEqual(ctx.exception.status, 409)
+
+        # Changing building/unit/stage in portfolio workbook is NOT treated as a duplicate.
+        pf_meta_changed = _xlsx_bytes(
+            {
+                "Units": [
+                    list(workbooks.PORTFOLIO_UNIT_COLUMNS),
+                    ["u-1", "Oak Annex", "101", "2026-01-01", "2026-12-01", "Moved out"],
+                ],
+                "Move-in": [
+                    list(workbooks.PORTFOLIO_MOVE_IN_COLUMNS),
+                    ["u-1", 1, "Hall", "Floor", "2 years", 4, ""],
+                ],
+                "Move-out": [
+                    list(workbooks.PORTFOLIO_MOVE_OUT_COLUMNS),
+                    ["u-1", 1, "Hall", "Floor", 3, "Scuffed"],
+                ],
+            }
+        )
+        meta_prev = workbooks.preview_import(pf_meta_changed, db=self.db, tenancy_map={"u-1": "t-pf"})
+        self.assertEqual(meta_prev["status"], "conflict")
+
+        # Snapshot invariants: move_in beforeRating, selected without workOrderId, unselected with line fields, bad timestamps.
+        bad_mi = _sample_snapshot(kind="move_in", work_order_id=None)
+        bad_mi["items"] = [{"itemId": "1", "room": "Hall", "name": "Door", "beforeRating": 4, "afterRating": 5}]
+        with self.assertRaises(WorkbookError):
+            workbooks.build_completion_workbook_bytes(bad_mi)
+
+        bad_wo = _sample_snapshot(work_order_id=None)
+        with self.assertRaises(WorkbookError):
+            workbooks.build_completion_workbook_bytes(bad_wo)
+
+        bad_unsel = _sample_snapshot()
+        bad_unsel["items"][0]["estimateCents"] = 500
+        with self.assertRaises(WorkbookError):
+            workbooks.build_completion_workbook_bytes(bad_unsel)
+
+        bad_ts = _sample_snapshot()
+        bad_ts["completedAt"] = "not-a-timestamp"
+        with self.assertRaises(WorkbookError):
+            workbooks.build_completion_workbook_bytes(bad_ts)
+
+        with self.assertRaises(WorkbookError):
+            workbooks.build_monthly_rollup_bytes("2026-12", [], generated_at="2026-12-01")
 
     def test_completion_and_monthly_guards_boundaries_and_ordering(self):
         # Reject finalLabel on non-decline row.
@@ -604,6 +715,9 @@ class WorkbookTests(unittest.TestCase):
         zero_snap = _sample_snapshot(work_order_id=None)
         for item in zero_snap["items"]:
             item["selectedForRepair"] = False
+            item["lineId"] = None
+            item["repairAction"] = None
+            item["repairSource"] = None
             item["estimateCents"] = None
         zero_bytes = workbooks.build_completion_workbook_bytes(zero_snap)
         self.assertEqual(len(_sheet_values(zero_bytes, "Repairs")), 1)

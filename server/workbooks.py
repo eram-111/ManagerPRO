@@ -18,11 +18,13 @@ import re
 import sqlite3
 from typing import Any
 from unicodedata import category
+from xml.etree import ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.exceptions import InvalidFileException
 
 MAX_WORKBOOK_BYTES = 10 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
@@ -101,7 +103,7 @@ _URI_PREFIXES = (
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 _ILLEGAL_XML_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-_FORMULA_LEAD_CHARS = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_LEAD_CHARS = ("=", "+", "-", "@", "\t", "\r", "\ufeff")
 _FORMULA_STRIPPED_LEAD_CHARS = ("=", "+", "-", "@")
 _XML_DANGEROUS_PATTERNS = (
     b"<!doctype",
@@ -231,7 +233,11 @@ def sanitize_excel_text(value: Any) -> str:
     text = _ILLEGAL_XML_CHARS_RE.sub("", str(value))
     if not text:
         return ""
-    if text[0] in _FORMULA_LEAD_CHARS or text.lstrip()[:1] in _FORMULA_STRIPPED_LEAD_CHARS:
+    if (
+        text[0] in _FORMULA_LEAD_CHARS
+        or text.lstrip("\ufeff \t\r\n")[:1] in _FORMULA_STRIPPED_LEAD_CHARS
+        or text.lstrip()[:1] in _FORMULA_STRIPPED_LEAD_CHARS
+    ):
         return "'" + text
     return text
 
@@ -330,6 +336,7 @@ def _inspect_xlsx_bytes(data: bytes) -> None:
                     name.startswith("/")
                     or "\\" in name
                     or ".." in name.split("/")
+                    or "." in name.split("/")
                     or any(category(ch) == "Cc" for ch in name)
                 ):
                     raise WorkbookError(
@@ -578,13 +585,17 @@ def _read_sheet_rows(
                     seen_headers[text] = idx
             while headers and headers[-1] == "":
                 headers.pop()
+            for idx, header in enumerate(headers):
+                if not header:
+                    col_letter = get_column_letter(idx + 1)
+                    errors.append(_error(sheet_name, "missing_column_header", f"Column {col_letter} is missing a header", row=1, column=col_letter))
+                    header_ok = False
+                elif header not in expected_columns:
+                    errors.append(_error(sheet_name, "unexpected_column", f"Unexpected column {header!r}", row=1, column=header))
+                    header_ok = False
             for col in expected_columns:
                 if col not in seen_headers:
                     errors.append(_error(sheet_name, "missing_column", f"Missing required column {col!r}", row=1, column=col))
-                    header_ok = False
-            for header in headers:
-                if header and header not in expected_columns:
-                    errors.append(_error(sheet_name, "unexpected_column", f"Unexpected column {header!r}", row=1, column=header))
                     header_ok = False
             if not header_ok:
                 return None, []
@@ -601,7 +612,6 @@ def _read_sheet_rows(
 def _lookup_existing_import(
     db: sqlite3.Connection,
     *,
-    source_sha256: str,
     content_sha256: str,
     tenancy_id: str,
     kind: str,
@@ -611,11 +621,10 @@ def _lookup_existing_import(
         exact = db.execute(
             """
             SELECT import_id FROM workbook_imports
-            WHERE tenancy_id = ? AND kind = ?
-              AND (source_sha256 = ? OR content_sha256 = ?)
+            WHERE tenancy_id = ? AND kind = ? AND content_sha256 = ?
             LIMIT 1
             """,
-            (tenancy_id, kind, source_sha256, content_sha256),
+            (tenancy_id, kind, content_sha256),
         ).fetchone()
         if exact is not None:
             return "duplicate", str(exact[0])
@@ -674,7 +683,10 @@ def _analyze_import(
     blank_rating_count = 0
     move_out_row_count = 0
 
-    wb = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
+    try:
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
+    except (BadZipFile, ET.ParseError, KeyError, ValueError, OSError, InvalidFileException) as exc:
+        raise WorkbookError("Workbook XML is malformed or unreadable", status=422, field="file") from exc
     try:
         sheet_names = list(wb.sheetnames)
         if workbook_format == "auto":
@@ -942,6 +954,8 @@ def _analyze_import(
                                 blank_rating_count += 1
                             move_out_row_count += 1
             parsed_units = units_meta
+    except (BadZipFile, ET.ParseError, KeyError, ValueError, OSError, InvalidFileException) as exc:
+        raise WorkbookError("Workbook XML is malformed or unreadable", status=422, field="file") from exc
     finally:
         wb.close()
 
@@ -953,6 +967,9 @@ def _analyze_import(
             {
                 "unitId": uid,
                 "tenancyId": entry["tenancyId"],
+                "building": entry["building"],
+                "unit": entry["unit"],
+                "stage": entry["stage"],
                 "moveInDate": entry["moveInDate"],
                 "moveOutDate": entry["moveOutDate"],
                 "items": entry["items"],
@@ -964,7 +981,6 @@ def _analyze_import(
         if not has_parse_errors and db is not None and entry["tenancyId"] is not None:
             mapping_status, existing_id = _lookup_existing_import(
                 db,
-                source_sha256=source_sha,
                 content_sha256=content_sha,
                 tenancy_id=entry["tenancyId"],
                 kind="move_in",
@@ -1292,14 +1308,16 @@ def list_imports(
     return result
 
 
-def _parse_utc_timestamp(value: Any) -> datetime:
-    if isinstance(value, str) and value:
-        try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            return parsed.astimezone(timezone.utc).replace(tzinfo=None)
-        except ValueError:
-            pass
-    return datetime(2026, 12, 29, 0, 0, 0)
+def _parse_utc_timestamp(value: Any, *, field: str = "completedAt") -> datetime:
+    if not isinstance(value, str) or not value:
+        raise WorkbookError(f"{field} must be an ISO UTC timestamp string", field=field)
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise WorkbookError(f"{field} must be a valid ISO UTC timestamp", field=field) from exc
+    if parsed.tzinfo is None:
+        raise WorkbookError(f"{field} must include a timezone offset or Z", field=field)
+    return parsed.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _write_cell(ws: Any, row_idx: int, col_idx: int, value: Any, *, is_header: bool = False) -> None:
@@ -1337,8 +1355,8 @@ def _populate_sheet(ws: Any, headers: Sequence[str], rows: Iterable[Sequence[Any
         ws.column_dimensions[get_column_letter(col_idx)].width = min(54, max(12, width + 3))
 
 
-def _save_workbook_bytes(wb: Workbook, *, title: str, timestamp: Any) -> bytes:
-    stamp = _parse_utc_timestamp(timestamp)
+def _save_workbook_bytes(wb: Workbook, *, title: str, timestamp: str, timestamp_field: str = "completedAt") -> bytes:
+    stamp = _parse_utc_timestamp(timestamp, field=timestamp_field)
     wb.properties.title = sanitize_excel_text(title)
     wb.properties.creator = "Inspection app"
     wb.properties.lastModifiedBy = "Inspection app"
@@ -1389,10 +1407,18 @@ def _validate_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
     work_order_status = snapshot.get("workOrderStatus")
     if work_order_status is not None and not isinstance(work_order_status, str):
         raise WorkbookError("workOrderStatus must be null or a string", field="workOrderStatus")
+    work_order_priority = snapshot.get("workOrderPriority")
+    if work_order_priority is not None and work_order_priority not in ("Normal", "Urgent"):
+        raise WorkbookError("workOrderPriority must be 'Normal', 'Urgent', or null", field="workOrderPriority")
     for meta_field in ("building", "unit"):
         val = snapshot.get(meta_field)
         if val is not None and not isinstance(val, str):
             raise WorkbookError(f"{meta_field} must be null or a string", field=meta_field)
+    completed_at = snapshot.get("completedAt")
+    if completed_at is None:
+        completed_at = f"{completion_date}T00:00:00Z"
+    else:
+        _parse_utc_timestamp(completed_at, field="completedAt")
     revision = snapshot.get("confirmedRevision")
     if type(revision) is not int or revision <= 0:
         raise WorkbookError("confirmedRevision must be a positive integer", field="confirmedRevision")
@@ -1432,6 +1458,18 @@ def _validate_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         for r_name, r_val in (("beforeRating", before_rating), ("afterRating", after_rating)):
             if r_val is not None and (type(r_val) is not int or not 1 <= r_val <= 5):
                 raise WorkbookError(f"{r_name} must be null or integer 1-5", field=r_name)
+        if kind == "move_in" and before_rating is not None:
+            raise WorkbookError("move_in item cannot have a beforeRating", field="beforeRating")
+        estimate_cents = item.get("estimateCents")
+        if estimate_cents is not None and (type(estimate_cents) is not int or estimate_cents < 0):
+            raise WorkbookError("estimateCents must be null or a non-negative integer", field="estimateCents")
+        if not selected and any(
+            val is not None for val in (item.get("lineId"), repair_action, repair_source, estimate_cents)
+        ):
+            raise WorkbookError(
+                f"Unselected item {item_id!r} cannot carry work order line fields",
+                field="selectedForRepair",
+            )
         computed_change = compare_ratings(before_rating, after_rating) if kind == "move_out" else None
         supplied_change = item.get("change")
         if supplied_change is not None and supplied_change != computed_change:
@@ -1448,9 +1486,6 @@ def _validate_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
                     f"Only a move-out decline may have a finalLabel (item {item_id!r})",
                     field="finalLabel",
                 )
-        estimate_cents = item.get("estimateCents")
-        if estimate_cents is not None and (type(estimate_cents) is not int or estimate_cents < 0):
-            raise WorkbookError("estimateCents must be null or a non-negative integer", field="estimateCents")
         media_count = item.get("mediaCount", 0)
         if type(media_count) is not int or media_count < 0:
             raise WorkbookError("mediaCount must be a non-negative integer", field="mediaCount")
@@ -1479,6 +1514,11 @@ def _validate_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         )
 
     repairs = [row for row in normalized_items if row["selectedForRepair"]]
+    if repairs and work_order_id is None:
+        raise WorkbookError(
+            "Selected repair lines require a workOrderId",
+            field="workOrderId",
+        )
     priced_repairs = [row for row in repairs if row["estimateCents"] is not None]
     unpriced_count = len(repairs) - len(priced_repairs)
     total_estimate_cents = (
@@ -1497,9 +1537,10 @@ def _validate_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         "confirmedRevision": revision,
         "completionDate": completion_date,
         "reportingMonth": reporting_month,
-        "completedAt": snapshot.get("completedAt") or f"{completion_date}T00:00:00Z",
-        "workOrderId": snapshot.get("workOrderId"),
-        "workOrderStatus": snapshot.get("workOrderStatus"),
+        "completedAt": completed_at,
+        "workOrderId": work_order_id,
+        "workOrderStatus": work_order_status,
+        "workOrderPriority": work_order_priority,
         "counts": counts,
         "items": normalized_items,
         "repairs": repairs,
@@ -1537,6 +1578,7 @@ def build_completion_workbook_bytes(snapshot: Mapping[str, Any]) -> bytes:
         ("Selected Repairs", len(data["repairs"])),
         ("Work Order ID", data["workOrderId"]),
         ("Work Order Status", data["workOrderStatus"]),
+        ("Work Order Priority", data["workOrderPriority"]),
         ("Priced Repair Lines", data["pricedRepairCount"]),
         ("Unpriced Repair Lines", data["unpricedRepairCount"]),
         ("Total Priced Estimates (CAD cents)", data["totalEstimateCents"]),
@@ -1664,11 +1706,12 @@ def build_monthly_rollup_bytes(
     validated.sort(
         key=lambda row: (row["completionDate"], row["building"], row["unit"], row["inspectionId"])
     )
-    stamp = generated_at or (
+    stamp = generated_at if generated_at is not None else (
         max(row["completedAt"] for row in validated)
         if validated
         else f"{reporting_month}-01T00:00:00Z"
     )
+    _parse_utc_timestamp(stamp, field="generated_at")
 
     total_worse = sum(r["counts"]["worse"] for r in validated)
     total_better = sum(r["counts"]["better"] for r in validated)
@@ -1802,4 +1845,5 @@ def build_monthly_rollup_bytes(
         wb,
         title=f"Monthly inspection roll-up {reporting_month}",
         timestamp=stamp,
+        timestamp_field="generated_at",
     )
