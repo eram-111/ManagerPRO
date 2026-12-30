@@ -271,6 +271,8 @@ type UnitProps = { app: Runtime; unit: WorkUnit; navigate: Navigate };
 export function UnitPanel({ app, unit, navigate }: UnitProps) {
   const [detail, setDetail] = useState<StoredUnit>();
   const [activeKind, setActiveKind] = useState<StoredInspection['kind'] | null>(null);
+  const [orderIds, setOrderIds] = useState<Set<string> | null>(null);
+  const [taskNotes, setTaskNotes] = useState<Record<string, string>>({});
   const [expanded, expand] = useState('');
   const [editing, edit] = useState<Task | 'new'>();
   const [description, setDescription] = useState('');
@@ -283,8 +285,14 @@ export function UnitPanel({ app, unit, navigate }: UnitProps) {
   useBack(back);
   useEffect(() => {
     let mounted = true;
-    Promise.all([loadUnit(repo, unit, online), repo.getUnitActiveInspection(unitId)])
-      .then(([data, visit]) => { if (mounted) { setDetail(data); setActiveKind(visit?.kind ?? null); } })
+    Promise.all([loadUnit(repo, unit, online), repo.getUnitActiveInspection(unitId), repo.listWorkOrders(unitId)])
+      .then(([data, visit, orders]) => {
+        if (mounted) {
+          setDetail(data);
+          setActiveKind(visit?.kind ?? null);
+          setOrderIds(new Set(orders.map(o => o.workOrderId)));
+        }
+      })
       .catch(() => { if (mounted) setMessage('Check the apartment and reconnect to load this checklist.'); });
     return () => { mounted = false; };
   }, [repo, online, unitId, unit.moveInDate, unit.moveOutDate, unit.stage]);
@@ -428,11 +436,31 @@ export function UnitPanel({ app, unit, navigate }: UnitProps) {
               <View style={{ flex: 1 }}><Action label={t.status === 'Completed' ? 'Reopen to-do' : 'Complete to-do'} disabled={busy}
                 run={() => commit(() => session.saveTodo(unitId, t.taskId, t.description, t.due, t.status !== 'Completed'))} /></View>
             </View>}
-            {t.status === 'Pending contractor contact' && <Action primary label="Choose contractor" run={() => run(async () => {
-              const order = (await repo.listWorkOrders(unitId)).find(o => o.workOrderId === t.taskId);
-              if (!order) { setMessage('This sample task has no editable order.'); return; }
-              navigate({ screen: 'picker', unitId, inspectionId: order.inspectionId });
-            })} />}
+            {t.status === 'Pending contractor contact' && (() => {
+              const missingOrder = orderIds !== null && !orderIds.has(t.taskId);
+              const note = taskNotes[t.taskId];
+              return <View style={{ gap: 6 }}>
+                {missingOrder && !note && (
+                  <Text style={ui.caption}>Seeded sample task — no editable work order yet.</Text>
+                )}
+                <Action primary={!missingOrder} label="Choose contractor" run={() => run(async () => {
+                  const order = (await repo.listWorkOrders(unitId)).find(o => o.workOrderId === t.taskId);
+                  if (!order) {
+                    const text = 'This sample task has no editable order. Complete a move-out inspection on this apartment to create an assignable order.';
+                    setTaskNotes(prev => ({ ...prev, [t.taskId]: text }));
+                    return;
+                  }
+                  setTaskNotes(prev => {
+                    if (!(t.taskId in prev)) return prev;
+                    const next = { ...prev };
+                    delete next[t.taskId];
+                    return next;
+                  });
+                  navigate({ screen: 'picker', unitId, inspectionId: order.inspectionId });
+                })} />
+                {!!note && <Text accessibilityRole="alert" style={ui.warning}>{note}</Text>}
+              </View>;
+            })()}
             {t.quote && (
               <View style={styles.quoteBlock}>
                 <View style={ui.between}>
