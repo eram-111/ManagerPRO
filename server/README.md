@@ -1,6 +1,6 @@
 # Python API
 
-Run commands from the repo root using the [quick start](../README.md). The current Flask server binds to loopback for local development and exposes three read-only routes in the [contract](../shared/README.md). Use only fictional data. No login, live provider, mail delivery or production deployment is configured.
+Run commands from the repo root using the [quick start](../README.md). The Flask server defaults to loopback. The [contract](../shared/README.md) covers inspections, evidence, reports, contractor workflows, sync, reminders, imports and exports. See [configuration](../README.md#configuration) for optional root `.env` settings and adapters. Use only fictional data. No login, live provider, mail delivery or production deployment is configured.
 
 - `api.py` owns routing and local web access. The Expo web origin is port 8081.
 - `seed.py` reads trusted demo workbooks, creates the disposable SQLite read model and writes the bundled index when run as a module. Starting the server initializes a missing database. Re-run the seed command after regenerating data.
@@ -20,11 +20,11 @@ flowchart LR
   Excel[Excel] <-->|Import and export| API
 ```
 
-The diagram is the target. Keep one deployable service with modules for storage, comparison, AI, reports, mail and exports. Use a database-backed jobs table for retries. No separate message broker is needed for one manager. Keep provider credentials and outbound API calls on the backend. Before real data, add authenticated access, private transport and storage, file limits, retention, backups and restore tests.
+Provider connections in the diagram are optional. Keep one deployable service with modules for storage, comparison, AI, reports, mail and exports. Use a database-backed jobs table for retries. No separate message broker is needed for one manager. Keep provider credentials and outbound API calls on the backend. Before real data, add authenticated access, private transport and storage, file limits, retention, backups and restore tests.
 
-## Durable records to add
+## Durable records
 
-The `demo` table is a rebuildable snapshot. Never put manager edits in it. Add migrations for durable tables alongside it. Preserve a versioned checklist so adding a room or item cannot change a historical report.
+The `demo` table is a rebuildable snapshot. Never put manager edits in it. Keep durable tables alongside it. Preserve a versioned checklist so adding a room or item cannot change a historical report.
 
 | Relationship | What belongs there |
 | --- | --- |
@@ -54,4 +54,4 @@ On an explicit online request, use the selected declined items, confirmed before
 
 Keep the bundled template reader limited to trusted fixtures. For general uploads, use a maintained workbook library. Validate sheet names, required columns, tenancy mapping, unique IDs and ratings before committing. Preview errors by sheet, row and column. Preserve blanks and notes. Deduplicate imports by source fingerprint and tenancy. Prevent exported text from becoming a spreadsheet formula.
 
-D6 requires **both** a new XLSX file per completed inspection and a monthly workbook aggregating completed inspections. Enqueue the completion job in the same transaction as the saved inspection. A worker writes the file after commit. Give completion and monthly jobs distinct unique keys (completion event ID and reporting month respectively). Retries return the same export. A draft save or contractor contact never triggers a completion export. The judging report is a separate portable HTML or PDF export. Embed paired photos and final labels. Never embed private storage links, credentials or real contact data.
+D6 requires **both** a new XLSX file per completed inspection and a monthly workbook aggregating completed inspections. Enqueue the completion job in the same transaction as the saved inspection. A worker writes the file after commit. Give completion and monthly jobs distinct unique keys (completion event ID and reporting month respectively). Retries return the same export. A draft save or contractor contact never triggers a completion export. The judging report is a separate portable HTML export. Embed paired photos and final labels. Never embed private storage links, credentials or real contact data.

@@ -1,14 +1,12 @@
-# Apartment inspections
+# ManagerPRO
 
-A cross-platform property manager app in progress. Start with the [build plan and decisions](PLAN.md). Pick a [task](TASKS.md) and follow the [handoff guide](AGENTS.md) when working across machines.
-
-**Current starter** — A read-only Expo app with Home, Search, Contractors and Inbox. Browse **241 fictional apartments** in nine buildings, combine work types and urgency filters, look up units and browse move dates, sample replies and work updates. A Python Flask API imports the demo workbooks into SQLite.
-
-**Next** — Capture move-out observations, review AI labels, correct one and generate a report with paired photos. The [approved decisions](PLAN.md#approved-decisions) include optional AI suggestions from notes, move reminders and both completion and monthly Excel exports. Those integrations, the four-stage editor, contractor actions and offline write sync remain planned. See the [demo checklist](demo/README.md) for the December 30 deadline.
+ManagerPRO is an Expo and Flask prototype for apartment inspections, repairs and contractor follow-up. The demo contains **241 fictional apartments across nine buildings**. Use fictional data on a trusted development machine. The API has no user authentication. Keep it private and never call or email a fixture.
 
 ## Run locally
 
-Use Node 22.13+ and Python 3.10+. From this repo's root, run the API in one terminal.
+Use Python 3.10+ with time zone data, Node.js 22.13+ and npm. The integration checks used Python 3.13.7 and Node 22.14.0. No credentials or environment variables are required for the local manual web walkthrough.
+
+Start the backend from the repository root in terminal one.
 
 ```sh
 python3 -m venv .venv
@@ -17,48 +15,84 @@ python -m pip install -r server/requirements.txt
 python -m server.api
 ```
 
-On Windows use `py -m venv .venv`, then `.venv\Scripts\Activate.ps1` in PowerShell. The API loads the trusted workbooks on first run. Check [health](http://127.0.0.1:8000/v1/health).
+On Windows PowerShell, create the environment with `py -m venv .venv` and activate it with `.venv\Scripts\Activate.ps1`. The API imports the trusted demo workbooks on first launch. [Check API health](http://127.0.0.1:8000/v1/health) for version 1 and `ok: true`.
 
-In a second terminal from the root, start the client.
+Start Expo from the repository root in terminal two.
 
 ```sh
 cd mobile
 npm ci
-npm run web
+npm run web -- --port 8081
 ```
 
-The lockfile was assembled from a Linux package cache. If another OS reports a missing native optional package such as Lightning CSS, run `npm install --no-save --package-lock=false --include=optional` in `mobile` with registry access.
+Open [the web app](http://localhost:8081) in a phone-sized window. The API allows web requests from `localhost` and `127.0.0.1` on port 8081. Use the same browser and origin to resume local drafts. If installation on another platform reports a missing native optional package, run `npm install --no-save --package-lock=false --include=optional` in `mobile`.
 
-Open [localhost:8081](http://localhost:8081) and use a phone-sized view. Tap **Search → Maple Court · 210 → Bedroom**. For the native client use `npm start` with a compatible Expo SDK 54 development environment, or `npm run android` and `npm run ios` with local emulators. See [mobile setup](mobile/README.md) for the API URL. Without a server the fixture index and Maple Court baseline still work.
+## Walk through an inspection
 
-## Repository map
+1. Open **Search → Maple Court · 210 → Start move-out**. Choose a room, enter current ratings and attach permitted [fictional photo pairs](demo/cases.md) to their matching dates. **Skip AI** asks for confirmation. A saved draft can be resumed after a restart.
+2. In **Review**, check notes and ratings. A current item marked **Not inspected** needs a reason and stays in the draft until rated. A missing historical score does not block progress. A decline can receive a manager label. Online **Suggest labels from notes** requires a configured model and an explicit tap, including after Skip AI.
+3. For a portable comparison, rate every current item, confirm a label for each decline, then choose **Report → Generate report → Download report**. The HTML embeds uploaded photos. This action leaves the inspection open. The proposal to allow explicitly uninspected items in this report is [pending](PLAN.md#open-decisions). Keep the organizer's snow-covered floor unscored in the original scenario. Use a separate fictional fully rated walkthrough for report and completion testing.
+4. Choose **Save & Next** and review the repair selection. Finishing with zero repairs ends the flow. Otherwise a single pending order opens the contractor picker. **Skip** leaves it pending. Drafting and opening the dialer do not confirm contact. Only a configured transport can confirm a send. Contractor replies open their threads in Inbox. Review estimate suggestions and enter per-item CAD amounts. Zero is a valid price.
+5. After completion syncs, tap the Home status indicator **Sync and reminders → Show Excel downloads**. Choose the inspection workbook or current monthly roll-up. Drafts and report generation create no completion workbooks. The [artifact list](http://127.0.0.1:8000/v1/exports/artifacts) also provides API-relative download paths. Workbook import preview and commit are [API operations](shared/README.md#workbook-imports-and-d6-excel-exports).
 
-| Location | Start here for |
+**Home** ranks each apartment once using the highest-priority matching task. Work-type and urgency filters apply to the same task. **Inbox** combines move reminders, replies and work updates independently of Home filters. Apartment details support to-dos, move rescheduling and inspection history. Try Alder Place 101 for move-in and a blank checklist.
+
+## Offline use and storage
+
+Open the app and load each required apartment while connected. The bundled index and Maple Court baseline are available without the API. Other checklists need a first online load. Native storage uses SQLite and app files. Web uses IndexedDB and localStorage. The web bundle still needs a web server to load or refresh.
+
+Capture and edit offline, then reconnect or tap **Sync now**. Sync uploads queued evidence before dependent edits, reconciles completion receipts and pulls changes. It never requests AI or sends a draft automatically. Check conflicts before discarding edits. If the API confirms the draft is missing, **Keep my edits** retries from revision zero with cached files. Discarding removes local edits and any provisional finish.
+
+The backend keeps its SQLite database, evidence and exports under ignored `server/runtime/`. Clearing app data can lose unsynced records. Keep the original workbooks and generated fixtures together. [Regeneration instructions](demo/README.md#regenerate-and-verify) describe which files are rebuilt.
+
+## Configuration
+
+**Server** — Optionally copy `.env.example` to `.env` at the repository root before starting the API. The default app loads this file automatically. Existing process variables take precedence. Restart the API after changes. Keep keys on the server only.
+
+| Setting | Use |
 | --- | --- |
-| [mobile/](mobile/README.md) | Phone and web UI, navigation, local data and sync plan |
-| [server/](server/README.md) | Flask routes, SQLite import, tests and backend design |
-| [shared/](shared/README.md) | Data contract and phone fixtures |
-| [demo/](demo/README.md) | Original and generated Excel files, checks and submission walkthrough |
-| [handoffs/](handoffs/S0.md) | Completed work, current owners and exact next steps, one file per task |
+| `INSPECTION_HOST`, `INSPECTION_PORT` | Defaults are `127.0.0.1` and `8000`. |
+| `INSPECTION_BUILDING_ZONES` | Optional JSON object keyed by unit ID or building name, with IANA time zone strings. Used for local completion dates and reminder calculations. |
+| `INSPECTION_MODEL_URL`, `INSPECTION_MODEL`, `INSPECTION_MODEL_API_KEY` | Complete chat completions endpoint, model ID and optional key for note labels. Use HTTPS or loopback HTTP. |
+| `INSPECTION_ROOM_MODEL_URL`, `INSPECTION_ROOM_MODEL`, `INSPECTION_ROOM_MODEL_API_KEY` | Room media model. Omitted fields fall back to the general model settings. Choose an endpoint supporting the evidence type. |
+| `INSPECTION_TRANSCRIBE_URL`, `INSPECTION_TRANSCRIBE_MODEL`, `INSPECTION_TRANSCRIBE_API_KEY` | Optional speech transcription endpoint, model and key. |
+| `INSPECTION_MAIL_MODEL_URL`, `INSPECTION_MAIL_MODEL`, `INSPECTION_MAIL_MODEL_API_KEY` | Optional email drafting model. Omitted fields fall back to the general model settings. This does not enable mail delivery. |
+
+Missing providers leave manual workflows available. The server factory accepts `mail_transport`, `reply_verifier` and `reply_notifier` adapters. Live mail delivery, authenticated inbound webhooks and reply push delivery are unconfigured. Tests use local doubles. Provider, hosting, retention and reminder-time choices remain with the owners.
+
+**Expo** — Put only public settings in `mobile/.env`. Expo includes them in client bundles. Restart Metro with `npm start -- --clear` after changing them.
+
+| Setting | Use |
+| --- | --- |
+| `EXPO_PUBLIC_API_URL` | API origin without `/v1`. Web defaults to `http://127.0.0.1:8000`. Native needs a reachable origin to sync. |
+| `EXPO_PUBLIC_BUILDING_ZONES` | JSON mapping of unit IDs or building names to IANA zones. Match the server configuration. Unit overrides take precedence. |
+| `EXPO_PUBLIC_REMINDER_TIME` | Owner-chosen local time in 24-hour `HH:mm` format. Native move alerts require all buildings covered, a valid time and permission in **Sync and reminders**. In-app reminders remain available with device-local fallback dates. |
+
+For native testing use an Expo SDK 54-compatible environment. Run `npm start` in `mobile`, or `npm run android` / `npm run ios` with a local emulator or simulator. iOS Simulator requires macOS. A phone's loopback address points to the phone. Use a trusted development HTTPS endpoint or an isolated network with a reachable API bind address. Android cleartext rules and iOS transport restrictions may block LAN HTTP. The app identifiers in `mobile/app.json` are local demo values. Native camera, microphone, notification delivery and Android activity recovery still need [device checks](demo/device-tests.md#5-physical-device-execution-checklists-ios--android).
 
 ## Checks
 
+Run from the root with the Python environment active and mobile dependencies installed.
+
 ```sh
 python demo/check.py
-python -m unittest server.test_starter -v
+python -m unittest discover -s server -v
+python -m unittest demo.test_device_tests -v
 cd mobile
 npm run typecheck
 npm test
+npx expo export --platform web --platform android --platform ios
 ```
 
-## Share the repo
+Expo export verifies JavaScript and Hermes bundles. It does not sign or install native applications. See the [integration report](handoffs/final-merge.md) for tested flows and limitations.
 
-Create a private, empty GitHub repo with no licence, README or initial commit. From this Git root, replace `YOUR_REPOSITORY_URL` with its URL. The owners control publishing and submission.
+## Project guide
 
-```sh
-git remote add origin YOUR_REPOSITORY_URL
-git push -u origin main
-```
+- [Approved decisions and open proposals](PLAN.md), [tasks](TASKS.md) and [collaboration instructions](AGENTS.md)
+- [Mobile client](mobile/README.md), [server](server/README.md) and [HTTP contract](shared/README.md)
+- [Demo data and submission checklist](demo/README.md) and [device testing](demo/device-tests.md)
+
+Owners control publishing and submission. Freeze the submission repository and video by noon ET on December 30, 2026. Keep later development separate.
 
 ## Commit privacy
 
@@ -74,7 +108,3 @@ python3 demo/check_identity.py --all
 ```
 
 This is a format check. It cannot verify account ownership, identify real names embedded in handles, or inspect messages, file contents, pull requests or recordings. Review those separately using the [submission checklist](demo/README.md#submission-gate).
-
-## Start parallel work
-
-One teammate can begin M1 while the other starts B1. Additional agents can claim B2, B3, B4, R1 or Q1 against the shared examples. Do not commit credentials, actual tenant records or identifying photos.

@@ -1,24 +1,22 @@
 # Phone and web
 
-See the [quick start](../README.md). The current shell browses read-only records. Search for 210, open Maple Court and expand Bedroom for a missing historical score. Search for 101 to see why the building name matters.
+Follow the [quick start](../README.md#run-locally) and [configuration guide](../README.md#configuration). Expo SDK 54 serves a common mobile and web client. Search for 210, open Maple Court and expand Bedroom to see a missing historical score.
 
 | File | Responsibility |
 | --- | --- |
-| `index.ts`, `app.json`, `metro.config.js` | Expo entry, settings and access to the shared fixtures outside this folder |
-| `App.tsx` | Four tabs, multi-select Home filters, apartment and contractor search |
-| `work.ts`, `work.test.ts` | Task matching, urgency ordering, apartment grouping, Inbox entries and their tests |
-| `Inbox.tsx` | Read-only lists of move dates, sample replies and work updates linked to apartments |
-| `Apartment.tsx` | Unit details, tasks, quotes and room history |
-| `data.ts` | API read boundary, bundled fixtures, types and date formatting |
-| `theme.ts` | Shared layout and colors |
+| `App.tsx`, `Workspace.tsx` | Navigation, Home, Search, apartment history, inspection steps, sync and Excel downloads |
+| `Inspection.tsx`, `Capture.tsx`, `picker.ts`, `Voice.tsx` | Capture, manual observations, media and targeted retakes |
+| `Review.tsx`, `Repairs.tsx` | Comparison, human decisions and repair selection |
+| `Contractors.tsx`, `Email.tsx`, `Inbox.tsx`, `Thread.tsx` | Directory, contact, replies and expenses in CAD cents |
+| `work.ts`, `workflow.ts`, `storage.ts`, `sync.ts` | Tasks, local drafts, evidence, outgoing writes, conflicts and change feed |
+| `native.ts`, `native.web.ts` | Device storage, connectivity and alerts |
+| `data.ts`, `api.ts` | HTTP clients, report validation, email journal and workbook links |
 
-The demo clock is December 29, 2026. The web client tries `http://127.0.0.1:8000`. Native starts with the bundled data unless `EXPO_PUBLIC_API_URL` is set to a reachable server origin before Expo starts. A phone's loopback address points to the phone. Use only a trusted development endpoint with fake data. Never put a secret in an Expo public variable.
-
-The index, tasks, contacts and Maple Court move-in observations ship in the bundle. Generated apartments' room-level observations require the API. The directory and Inbox are read-only. Inbox shows sample task dates, quote replies and work updates. Live messages, unread state and notifications are pending P4 and P7.
+The fixture reference day is December 29, 2026. The live queue uses each building's current day. The bundled data includes the index, tasks, contacts and Maple Court move-in observations. Load other checklists online before going offline. After Android recreates the activity during image selection, retry the same photo action on the original item and date to retrieve a pending result.
 
 On Home, tap **Move-in** and **Move-out** to see all 97 apartments with an open move. Add **Overdue** to restrict both types to overdue tasks. Tap **All types** or **Any urgency** to reset a group, or **Clear filters** to reset both. A unit appears once, ranked by its top matching task. See [D4](../PLAN.md#home-filters-and-urgency-d4) for the ordering rules. Run `npm test` from this folder to check the filters and Inbox.
 
-## Planned offline design
+## Offline design
 
 1. Components call a local repository. Store structured records in SQLite on native and supply a web adapter for the phone-sized demo. Keep a repository interface for loading a unit, saving observations, linking evidence, reading pending work and queuing changes. Separate local storage from the network client.
 2. Store the index, work, contacts, move history, replies and all active inspection records locally. Copy camera and microphone results into durable app-owned files before saving the reference. Download active evidence before visits. Show missing files and last sync. Never evict an unsent original.
