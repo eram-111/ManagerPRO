@@ -255,6 +255,32 @@ test('media capture copies bytes before metadata, protects unsent originals from
   assert.equal(voiceMissing.reason, 'checksum_mismatch');
 });
 
+test('concurrent duplicate capture, colliding filenames and stale downloads cannot replace originals', async () => {
+  const { repo, binaryStore } = makeRepo();
+  await repo.seedFromPortfolio(snapshot, { [sample.unitId]: sample.items });
+  const { unitId, tenancyId, inspectionId } = await repo.openInspectionDraft({ unitId: sample.unitId, kind: 'move_out' });
+  const input = {
+    mediaId: 'photo:1', mediaKind: 'photo' as const, owner: { unitId, tenancyId, inspectionId },
+    room: 'Entrance', itemIds: ['2'], observationDate: sample.moveOutDate, capturedAt: null,
+    contentType: 'image/jpeg', bytes: JPEG_BYTES,
+  };
+  const attempts = await Promise.allSettled([repo.captureAndLinkMedia(input), repo.captureAndLinkMedia(input)]);
+  assert.equal(attempts.filter(a => a.status === 'fulfilled').length, 1);
+  assert.deepEqual(await repo.readMediaBytes(input.mediaId), JPEG_BYTES);
+  const other = new Uint8Array([...JPEG_BYTES, 1]);
+  await repo.captureAndLinkMedia({ ...input, mediaId: 'photo_3a1', bytes: other });
+  await assert.rejects(repo.cacheDownloadedMedia({
+    ...input, sha256: await sha256Hex(other), sizeBytes: other.byteLength,
+  }, other));
+  await assert.rejects(repo.captureAndLinkMedia({ ...input, mediaId: 'wrong-room', itemIds: ['4'] }));
+  await assert.rejects(repo.captureAndLinkMedia({
+    ...input, mediaId: 'wrong-unit', owner: { ...input.owner, unitId: 'another-unit' },
+  }));
+  assert.equal(binaryStore.keys().length, 2);
+  assert.deepEqual(await repo.readMediaBytes(input.mediaId), JPEG_BYTES);
+  assert.deepEqual(await repo.readMediaBytes('photo_3a1'), other);
+});
+
 test('survives app kill/restart across Memory, KeyValue, and SQLite adapters and preserves frozen in-flight ops', async () => {
   const kvMap = new Map<string, string>();
   const kvStore = new KeyValueStateStore({
@@ -451,6 +477,43 @@ test('applyChangePage commits records and cursor atomically, ignores duplicates,
   const replay = await repo.applyChangePage(page);
   assert.equal(replay.appliedCount, 0);
   assert.equal(replay.skippedDuplicateCount, 3);
+});
+
+test('deferred changes survive restart, shared operation IDs and a bootstrap refresh', async () => {
+  const { repo, stateStore, binaryStore } = makeRepo();
+  await repo.seedFromPortfolio(snapshot, { [sample.unitId]: sample.items });
+  const draft = await repo.openInspectionDraft({ unitId: sample.unitId, kind: 'move_out' });
+  const { operation } = await repo.saveInspectionEdit({ inspectionId: draft.inspectionId, step: 'review' });
+  const common = { operationId: 'shared', unitId: sample.unitId, occurredAt: FIXED_TIME.toISOString(),
+    action: 'upsert' as const, revision: 2 };
+  const page = { cursor: 0, nextCursor: 3, latestCursor: 3, hasMore: false, changes: [
+    { ...common, cursor: 1, entityType: 'inspection' as const, entityId: draft.inspectionId,
+      payload: { ...draft, revision: 2, step: 'review' } },
+    { ...common, cursor: 2, entityType: 'reply' as const, entityId: 'read-elsewhere',
+      payload: { unread: false, body: 'Already read' } },
+    { ...common, cursor: 3, entityType: 'task' as const, entityId: 'sample-out',
+      payload: { resolved: true } },
+  ] };
+  assert.equal((await repo.applyChangePage(page)).deferredByPending.length, 1);
+  const restarted = makeRepo({ stateStore, binaryStore }).repo;
+  await restarted.acknowledgeOperation(operation.operationId, { serverRevision: 1 });
+  await restarted.applyChangePage({ ...page, cursor: 3, changes: [] });
+  assert.equal((await restarted.getInspection(draft.inspectionId))?.revision, 2);
+  await restarted.seedFromPortfolio(snapshot);
+  assert.equal((await restarted.getUnit(sample.unitId))?.tasks[0].status, 'Completed');
+  assert.equal((await restarted.listReplies()).find(r => r.replyId === 'read-elsewhere')?.unread, false);
+});
+
+test('move-in rescheduling preserves the active inspection and tenancy', async () => {
+  const { repo } = makeRepo();
+  const unit = snapshot.units.find(u => u.tasks.some(t => t.kind === 'Move-in'))!;
+  await repo.seedFromPortfolio(snapshot, { [unit.unitId]: sample.items });
+  const initial = await repo.openInspectionDraft({ unitId: unit.unitId, kind: 'move_in' });
+  await repo.saveTaskEdit(unit.unitId, { ...unit.tasks.find(t => t.kind === 'Move-in')!, due: '2027-01-05' });
+  assert.equal((await repo.getUnit(unit.unitId))?.moveInDate, '2027-01-05');
+  assert.deepEqual(await repo.openInspectionDraft({ unitId: unit.unitId, kind: 'move_in' }), initial);
+  await assert.rejects(repo.openInspectionDraft({ unitId: 'another', kind: 'move_in',
+    inspectionId: initial.inspectionId, tenancyId: initial.tenancyId }));
 });
 
 test('SqliteStateStore persists and reloads all normalized tables inside an exclusive transaction', async () => {

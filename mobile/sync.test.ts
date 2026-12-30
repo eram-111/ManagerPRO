@@ -209,6 +209,7 @@ class FakeSyncServer {
       },
 
       finishInspection: async (inspectionId: string, payload: Record<string, unknown>) => {
+        assert.equal('clientWorkOrderId' in payload, false, 'P1 rejects unknown finish fields');
         this.requestLog.push(`POST /v1/inspections/${inspectionId}/finish`);
         const opId = String(payload.operationId);
         const hash = JSON.stringify(payload);
@@ -447,6 +448,7 @@ test('Acceptance Walkthrough #2: airplane mode, app kill halfway, reopen, finish
   await engine2.setOnline(false);
   await engine2.setOnline(true);
   assert.equal(server.workOrders.size, 1);
+  assert.equal((await repo2.listWorkOrders('maple-210')).length, 1);
   assert.equal(server.d6Exports.get(draft.inspectionId), 1);
 
   // Reconnect #4: finish replays with frozen operationId, 2nd ack drops!
@@ -792,6 +794,28 @@ test('createHttpSyncTransport matches shared v1 wire contract and single-flight 
   assert.ok(seen.some(s => s.url === 'http://127.0.0.1:8000/v1/changes?after=0&limit=100'));
 });
 
+test('HTTP contractor requests match the P2 create, update and delete contracts', async () => {
+  const repo = new LocalRepository({ stateStore: new MemoryStateStore(), binaryStore: new MemoryBinaryStore() });
+  const contact = { name: 'Test Company', trade: 'Carpentry', phone: '613-555-0199', email: '' };
+  await repo.saveContractor({ ...contact, contractorId: 'company', operationId: 'create' });
+  await repo.saveContractor({ ...contact, name: 'New name', contractorId: 'company', operationId: 'edit' });
+  await repo.deleteContractor('company', { operationId: 'remove' });
+  const seen: unknown[] = [];
+  const transport = createHttpSyncTransport({
+    baseUrl: 'https://test.invalid',
+    fetchImpl: async (url, init) => {
+      seen.push([init?.method, new URL(String(url)).pathname, JSON.parse(String(init?.body))]);
+      return new Response(JSON.stringify({ revision: seen.length }));
+    },
+  });
+  for (const op of await repo.listOutbox()) await transport.pushResource!(op);
+  assert.deepEqual(seen, [
+    ['POST', '/v1/contractors', { operationId: 'create', contractorId: 'company', ...contact }],
+    ['PATCH', '/v1/contractors/company', { operationId: 'edit', revision: 1, ...contact, name: 'New name' }],
+    ['DELETE', '/v1/contractors/company', { operationId: 'remove', revision: 2 }],
+  ]);
+});
+
 test('integrity guards reject tampered receipts/downloads, preserve draft on 422, and handle 404 deletes and contractor tombstones', async () => {
   const repo = new LocalRepository({
     stateStore: new MemoryStateStore(),
@@ -865,6 +889,7 @@ test('integrity guards reject tampered receipts/downloads, preserve draft on 422
   await repo.deleteMedia('photo-tamper-1', { reason: 'Retake' });
   rejectNextInspectionWith422 = true;
   const secondRun = await engine.syncNow('manual');
+  assert.equal(await repo.getMedia('photo-tamper-1'), null);
   assert.equal(secondRun.push.acknowledged.length, 1);
   assert.equal(secondRun.push.failed.length, 1);
   // HTTP 422 leaves local draft completely untouched.

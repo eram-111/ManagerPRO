@@ -302,6 +302,7 @@ export type LocalDatabaseState = {
   replies: Record<string, StoredReply>;
   emailDrafts: Record<string, StoredEmailDraft>;
   outbox: OutboxOperation[];
+  deferredChanges: SyncChangeEvent[];
   appliedOperations: Record<string, { cursor: number | null; appliedAt: string }>;
   tombstones: Record<string, StoredTombstone>;
 };
@@ -730,6 +731,11 @@ function tombstoneKey(entityType: SyncEntityType, entityId: string): string {
   return `${entityType}:${entityId}`;
 }
 
+// The server permits one operation to change several resources.
+function changeKey(change: Pick<SyncChangeEvent, 'operationId' | 'entityType' | 'entityId'>): string {
+  return JSON.stringify([change.operationId, change.entityType, change.entityId]);
+}
+
 function deriveStayKey(unitId: string, moveInDate: string): string {
   return `${encodeURIComponent(unitId)}:${moveInDate}`;
 }
@@ -747,8 +753,10 @@ export function deriveMoveOutInspectionId(unitId: string, moveInDate: string, ta
 }
 
 export function mediaStorageKey(mediaId: string): string {
-  const safe = mediaId.replace(/[^a-zA-Z0-9._-]/g, c => `_${c.charCodeAt(0).toString(16)}`);
-  return `media/${safe}`;
+  // Bound native filename lengths and keep distinct IDs distinct on case-insensitive filesystems.
+  const bytes = new DataView(new ArrayBuffer(mediaId.length * 2));
+  for (let i = 0; i < mediaId.length; i++) bytes.setUint16(i * 2, mediaId.charCodeAt(i));
+  return 'media-v2/' + sha256Fallback(new Uint8Array(bytes.buffer));
 }
 
 export function createEmptyState(asOf = '2026-12-29'): LocalDatabaseState {
@@ -768,6 +776,7 @@ export function createEmptyState(asOf = '2026-12-29'): LocalDatabaseState {
     replies: {},
     emailDrafts: {},
     outbox: [],
+    deferredChanges: [],
     appliedOperations: {},
     tombstones: {},
   };
@@ -906,6 +915,7 @@ export class SqliteStateStore implements StateStore {
     state.schemaVersion = Number(meta.get('schemaVersion') ?? STORAGE_SCHEMA_VERSION);
     state.portfolioVersion = Number(meta.get('portfolioVersion') ?? 1);
     state.syncCursor = Number(meta.get('syncCursor') ?? 0);
+    state.deferredChanges = JSON.parse(meta.get('deferredChanges') ?? '[]');
     state.lastSyncAt = meta.get('lastSyncAt') || null;
     state.lastSyncError = meta.get('lastSyncError') || null;
     state.nextOutboxSeq = Number(meta.get('nextOutboxSeq') ?? 1);
@@ -1130,6 +1140,7 @@ export class SqliteStateStore implements StateStore {
         ['portfolioVersion', String(state.portfolioVersion)],
         ['asOf', state.asOf],
         ['syncCursor', String(state.syncCursor)],
+        ['deferredChanges', JSON.stringify(state.deferredChanges ?? [])],
         ['lastSyncAt', state.lastSyncAt ?? ''],
         ['lastSyncError', state.lastSyncError ?? ''],
         ['nextOutboxSeq', String(state.nextOutboxSeq)],
@@ -1544,12 +1555,29 @@ export class LocalRepository {
     }
   }
 
-  private async mutate<T>(fn: (state: LocalDatabaseState) => T | Promise<T>): Promise<T> {
+  private async mutate<T>(
+    fn: (state: LocalDatabaseState) => T | Promise<T>,
+    copy?: { storageKey: string; bytes: Uint8Array; checksum: string },
+  ): Promise<T> {
     return this.serialize(async () => {
       const current = await this.loadState();
       const draft = clone(current);
       const result = await fn(draft);
-      await this.stateStore.save(draft);
+      // Validate ownership and uniqueness before touching any bytes. Keep rollback
+      // inside the same lock so it cannot delete the next capture's file.
+      try {
+        if (copy) {
+          await this.binaryStore.writeBytes(copy.storageKey, copy.bytes);
+          const stored = await this.binaryStore.readBytes(copy.storageKey);
+          if (!stored || stored.length !== copy.bytes.length || await sha256Hex(stored) !== copy.checksum) {
+            throw new StorageError('Incomplete local media copy.', 'INCOMPLETE_COPY');
+          }
+        }
+        await this.stateStore.save(draft);
+      } catch (error) {
+        if (copy) await this.binaryStore.deleteBytes(copy.storageKey);
+        throw error;
+      }
       this.cache = draft;
       return result;
     });
@@ -1674,20 +1702,26 @@ export class LocalRepository {
       for (const unit of portfolio.units) {
         const existing = state.units[unit.unitId];
         const items = unitItems[unit.unitId] ?? existing?.items ?? [];
-        const hasPendingTask = state.outbox.some(
-          op => (op.entityType === 'task' || op.entityType === 'apartment_status') && op.unitId === unit.unitId,
-        );
+        // The starter index is a seed. Replaying it after a pull must not reopen
+        // completed moves or undo synced dates and to-dos.
+        const keepWork = existing && (state.syncCursor > 0 || state.outbox.some(
+          op => (op.entityType === 'task' || op.kind === 'inspection_finish' ||
+            op.entityType === 'apartment_status') && op.unitId === unit.unitId,
+        ));
+        const movingIn = unit.tasks.some(task => task.kind === 'Move-in' && task.status === 'Open');
         const tenancyId = existing?.tenancyId ?? deriveTenancyId(unit.unitId, unit.moveInDate);
         const baselineId = existing?.baselineId ?? (items.length > 0 ? deriveBaselineId(unit.unitId, unit.moveInDate) : null);
 
         state.units[unit.unitId] = {
           ...unit,
-          tasks: hasPendingTask && existing ? existing.tasks : clone(unit.tasks),
-          stage: hasPendingTask && existing ? existing.stage : unit.stage,
+          tasks: keepWork ? existing.tasks : clone(unit.tasks),
+          stage: keepWork ? existing.stage : unit.stage,
+          moveInDate: keepWork ? existing.moveInDate : unit.moveInDate,
+          moveOutDate: keepWork ? existing.moveOutDate : unit.moveOutDate,
           tenancyId,
           baselineId,
-          inspectionId: existing?.inspectionId ?? null,
-          inspectionKind: existing?.inspectionKind ?? null,
+          inspectionId: existing?.inspectionId ?? (movingIn ? deriveBaselineId(unit.unitId, unit.moveInDate) : null),
+          inspectionKind: existing?.inspectionKind ?? (movingIn ? 'move_in' : null),
           items: clone(items),
           deleted: false,
           updatedAt: ts,
@@ -1853,7 +1887,8 @@ export class LocalRepository {
       const tenancyId = input.tenancyId ?? unit?.tenancyId ?? deriveTenancyId(input.unitId, moveInDate!);
       assertOpaqueId(tenancyId, 'tenancyId');
 
-      let inspectionId = input.inspectionId ?? null;
+      let inspectionId = input.inspectionId ??
+        (unit?.inspectionKind === input.kind && tenancyId === unit.tenancyId ? unit.inspectionId : null);
       if (!inspectionId) {
         if (input.kind === 'move_in') {
           inspectionId = deriveBaselineId(input.unitId, moveInDate!);
@@ -1871,6 +1906,9 @@ export class LocalRepository {
 
       const existing = state.inspections[inspectionId];
       if (existing && !existing.deleted) {
+        if (existing.unitId !== input.unitId || existing.tenancyId !== tenancyId || existing.kind !== input.kind) {
+          throw new StorageError('Inspection belongs to another stay.', 'INVALID_OWNER');
+        }
         return clone(existing);
       }
 
@@ -2187,19 +2225,15 @@ export class LocalRepository {
     const checksum = await sha256Hex(bytes);
     const storageKey = mediaStorageKey(mediaId);
 
-    // Step 1: Copy bytes into durable app-owned storage and verify before updating metadata.
-    await this.binaryStore.writeBytes(storageKey, bytes);
-    const verifiedBack = await this.binaryStore.readBytes(storageKey);
-    if (!verifiedBack || verifiedBack.byteLength !== bytes.byteLength) {
-      await this.binaryStore.deleteBytes(storageKey);
-      throw new StorageError('Incomplete local media copy.', 'INCOMPLETE_COPY');
-    }
-
-    // Step 2: Persist metadata + observation link + upload queue entry atomically.
-    try {
-      return await this.mutate(state => {
-        if (state.media[mediaId] && !state.media[mediaId].deleted) {
+    return this.mutate(
+      state => {
+        if (state.media[mediaId] || state.tombstones[tombstoneKey('media', mediaId)]) {
           throw new StorageError(`Media ID already exists: ${mediaId}`, 'DUPLICATE_MEDIA');
+        }
+        const ins = state.inspections[input.owner.inspectionId];
+        if (ins && (ins.deleted || ins.unitId !== input.owner.unitId || ins.tenancyId !== input.owner.tenancyId ||
+            uniqueItems.some(id => !ins.checklist.some(item => item.itemId === id && item.room === input.room)))) {
+          throw new StorageError('Evidence does not match the inspection or room.', 'INVALID_OWNER');
         }
         const ts = this.timestamp();
         const record: StoredMediaRecord = {
@@ -2253,7 +2287,6 @@ export class LocalRepository {
 
         let inspectionOp: OutboxOperation | undefined;
         if (input.linkToObservation !== false) {
-          const ins = state.inspections[input.owner.inspectionId];
           if (ins && !ins.deleted && ins.status === 'draft') {
             let linkedAny = false;
             for (const obs of ins.observations) {
@@ -2316,11 +2349,9 @@ export class LocalRepository {
           operation: clone(uploadOp),
           inspectionOperation: inspectionOp,
         };
-      });
-    } catch (error) {
-      await this.binaryStore.deleteBytes(storageKey);
-      throw error;
-    }
+      },
+      { storageKey, bytes, checksum },
+    );
   }
 
   async getMedia(mediaId: string): Promise<StoredMediaRecord | null> {
@@ -2397,11 +2428,16 @@ export class LocalRepository {
       throw new StorageError('Downloaded media checksum does not match receipt.', 'CHECKSUM_MISMATCH');
     }
     const storageKey = mediaStorageKey(receipt.mediaId);
-    await this.binaryStore.writeBytes(storageKey, bytes);
 
     return this.mutate(state => {
       const ts = this.timestamp();
       const existing = state.media[receipt.mediaId];
+      if (state.tombstones[tombstoneKey('media', receipt.mediaId)] ||
+          (existing && (existing.deleted || !existing.serverVerified || existing.checksum !== digest ||
+            existing.owner.inspectionId !== receipt.owner.inspectionId ||
+            existing.owner.unitId !== receipt.owner.unitId || existing.owner.tenancyId !== receipt.owner.tenancyId))) {
+        throw new StorageError('Download no longer matches the local record.', 'STALE_DOWNLOAD');
+      }
       const record: StoredMediaRecord = {
         mediaId: receipt.mediaId,
         mediaKind: receipt.mediaKind,
@@ -2425,7 +2461,7 @@ export class LocalRepository {
       };
       state.media[receipt.mediaId] = record;
       return clone(record);
-    });
+    }, { storageKey, bytes, checksum: digest });
   }
 
   /** Delete or unlink local/remote media safely with tombstone queuing. */
@@ -2928,6 +2964,8 @@ export class LocalRepository {
       const idx = unit.tasks.findIndex(t => t.taskId === task.taskId);
       if (idx >= 0) unit.tasks[idx] = clone(task);
       else unit.tasks.push(clone(task));
+      if (task.due && task.kind === 'Move-in') unit.moveInDate = task.due;
+      if (task.due && task.kind === 'Move-out') unit.moveOutDate = task.due;
       unit.updatedAt = ts;
       delete state.tombstones[tombstoneKey('task', task.taskId)];
 
@@ -3158,7 +3196,7 @@ export class LocalRepository {
       const op = state.outbox[idx];
       const ts = ack.syncedAt ?? this.timestamp();
       state.outbox.splice(idx, 1);
-      state.appliedOperations[operationId] = { cursor: null, appliedAt: ts };
+      state.appliedOperations[changeKey(op)] = { cursor: null, appliedAt: ts };
       state.lastSyncError = null;
 
       if (op.kind === 'media_upload') {
@@ -3222,7 +3260,11 @@ export class LocalRepository {
         if (serverOrderId && clientOrderId && serverOrderId !== clientOrderId && state.workOrders[clientOrderId]) {
           const moved = { ...state.workOrders[clientOrderId], workOrderId: serverOrderId, updatedAt: ts };
           delete state.workOrders[clientOrderId];
-          state.workOrders[serverOrderId] = moved;
+          // The order may already have arrived via pull after a lost finish ACK.
+          state.workOrders[serverOrderId] ??= moved;
+          for (const draft of Object.values(state.emailDrafts)) {
+            if (draft.workOrderId === clientOrderId) draft.workOrderId = serverOrderId;
+          }
         }
       } else if (op.kind === 'contractor_upsert') {
         const c = state.contractors[op.entityId];
@@ -3345,16 +3387,33 @@ export class LocalRepository {
       let appliedCount = 0;
       let skippedDuplicateCount = 0;
       const deferredByPending: SyncChangeEvent[] = [];
+      const waitingOrders = new Set<string>();
 
-      for (const change of page.changes) {
+      // Retry withheld changes even on an empty page after a restart. The cursor
+      // may have advanced while a write was awaiting its acknowledgement.
+      const changes = new Map<string, SyncChangeEvent>();
+      for (const change of [...(state.deferredChanges ?? []), ...page.changes]) {
+        changes.set(changeKey(change), change);
+      }
+      for (const [key, change] of changes) {
         // Ignore already-applied operations (duplicate delivery or echo of own push).
-        if (state.appliedOperations[change.operationId]) {
+        const applied = state.appliedOperations[key];
+        // Replay the authoritative task echo in cursor order after any older
+        // deferred edit. A later local edit still blocks both until acknowledged.
+        if (applied && !(change.entityType === 'task' && applied.cursor === null)) {
           skippedDuplicateCount += 1;
           continue;
         }
 
         // Preserve local pending changes if a stale or concurrent server version arrives.
-        if (this.hasPendingOp(state, change.entityType, change.entityId, change.unitId)) {
+        const target = change.entityType === 'inspection_completion' && typeof change.payload?.inspectionId === 'string'
+          ? change.payload.inspectionId : change.entityId;
+        if (change.entityType === 'work_order' && state.outbox.some(op =>
+          op.kind === 'inspection_finish' && op.entityId === change.payload?.inspectionId)) {
+          waitingOrders.add(change.entityId);
+        }
+        if (this.hasPendingOp(state, change.entityType, target, change.unitId) ||
+            (change.entityType === 'work_order' && waitingOrders.has(change.entityId))) {
           deferredByPending.push(clone(change));
           continue;
         }
@@ -3366,13 +3425,14 @@ export class LocalRepository {
           this.applyUpsertToState(state, change);
         }
 
-        state.appliedOperations[change.operationId] = {
+        state.appliedOperations[key] = {
           cursor: change.cursor,
           appliedAt: ts,
         };
         appliedCount += 1;
       }
 
+      state.deferredChanges = clone(deferredByPending);
       state.syncCursor = page.nextCursor;
       state.lastSyncAt = ts;
       state.lastSyncError = null;
@@ -3395,6 +3455,8 @@ export class LocalRepository {
   private applyUpsertToState(state: LocalDatabaseState, change: SyncChangeEvent): void {
     const payload = change.payload;
     if (!payload) return;
+    // A delayed PUT receipt cannot undo a later local deletion. Retakes get a new ID.
+    if (change.entityType === 'media' && state.media[change.entityId]?.deleted) return;
     const ts = change.occurredAt || this.timestamp();
     delete state.tombstones[tombstoneKey(change.entityType, change.entityId)];
 
@@ -3623,8 +3685,8 @@ export class LocalRepository {
           direction,
           subject: typeof payload.subject === 'string' ? payload.subject : existing?.subject ?? null,
           body: String(payload.body ?? existing?.body ?? ''),
-          // Retain unread flag for new inbound replies even if push notifications are disabled.
-          unread: existing ? existing.unread : direction === 'inbound',
+          // Reads are monotonic across devices and replays.
+          unread: direction === 'inbound' && payload.unread !== false && existing?.unread !== false,
           receivedAt: String(payload.receivedAt ?? ts),
           deleted: false,
         };

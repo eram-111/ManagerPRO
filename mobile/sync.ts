@@ -154,6 +154,9 @@ export function verifyMediaReceipt(
   record: StoredMediaRecord,
   receipt: VerifiedMediaReceipt,
 ): VerifiedMediaReceipt {
+  if (!receipt) {
+    throw new SyncTransportError('Missing media receipt.', { retryable: true });
+  }
   const validCapturedAt =
     record.capturedAt === null
       ? receipt.capturedAt === null
@@ -162,7 +165,6 @@ export function verifyMediaReceipt(
         Date.parse(receipt.capturedAt) === Date.parse(record.capturedAt);
 
   if (
-    !receipt ||
     receipt.verified !== true ||
     receipt.mediaId !== record.mediaId ||
     receipt.mediaKind !== record.mediaKind ||
@@ -173,6 +175,7 @@ export function verifyMediaReceipt(
     receipt.room !== record.room ||
     receipt.observationDate !== record.observationDate ||
     !Array.isArray(receipt.itemIds) ||
+    receipt.itemIds.length !== record.itemIds.length ||
     !record.itemIds.every(itemId => receipt.itemIds.includes(itemId)) ||
     !validCapturedAt
   ) {
@@ -360,15 +363,27 @@ export function createHttpSyncTransport(options: HttpTransportOptions): SyncTran
 
     async pushResource(op) {
       let path: string;
-      let method: 'PUT' | 'DELETE' = 'PUT';
+      let method: 'PUT' | 'POST' | 'PATCH' | 'DELETE' = 'PUT';
+      let payload = op.payload;
       switch (op.kind) {
-        case 'contractor_upsert':
-          path = `/v1/contractors/${encodeURIComponent(op.entityId)}`;
-          method = 'PUT';
+        case 'contractor_upsert': {
+          const { operationId, name, trade, phone, email, revision } = op.payload;
+          const fields = { operationId, name, trade, phone, email };
+          if (op.baseRevision === 0) {
+            path = '/v1/contractors';
+            method = 'POST';
+            payload = { ...fields, contractorId: op.entityId };
+          } else {
+            path = `/v1/contractors/${encodeURIComponent(op.entityId)}`;
+            method = 'PATCH';
+            payload = { ...fields, revision };
+          }
           break;
+        }
         case 'contractor_delete':
           path = `/v1/contractors/${encodeURIComponent(op.entityId)}`;
           method = 'DELETE';
+          payload = { operationId: op.operationId, revision: op.payload.revision };
           break;
         case 'task_upsert':
           path = `/v1/tasks/${encodeURIComponent(op.entityId)}`;
@@ -390,7 +405,7 @@ export function createHttpSyncTransport(options: HttpTransportOptions): SyncTran
       const body = await requestJson<Record<string, unknown>>(path, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(op.payload),
+        body: JSON.stringify(payload),
       });
       return {
         revision: typeof body.revision === 'number' ? body.revision : undefined,
@@ -786,7 +801,13 @@ export class SyncEngine {
     }
 
     if (op.kind === 'inspection_finish') {
-      const finished = await this.transport.finishInspection(op.entityId, op.payload);
+      // The temporary order ID is only for mapping local drafts after P1 assigns its ID.
+      const { clientWorkOrderId, ...request } = op.payload;
+      const finished = await this.transport.finishInspection(op.entityId, request);
+      if (finished.inspectionId !== op.entityId ||
+          (clientWorkOrderId && (typeof finished.workOrderId !== 'string' || !finished.workOrderId))) {
+        throw new SyncTransportError('Invalid inspection finish receipt.', { retryable: true });
+      }
       await this.repo.acknowledgeOperation(op.operationId, {
         serverPayload: finished,
         syncedAt,
