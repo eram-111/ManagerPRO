@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS inspections (
     tenancy_id TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('move_in', 'move_out')),
     baseline_id TEXT,
-    checklist_json TEXT NOT NULL,
+    checklist_json TEXT NOT NULL CHECK (length(trim(checklist_json)) > 0),
     CHECK ((kind = 'move_in' AND baseline_id IS NULL) OR
            (kind = 'move_out' AND baseline_id IS NOT NULL AND baseline_id <> inspection_id))
 );
@@ -40,5 +40,8 @@ CREATE TABLE IF NOT EXISTS inspection_observations (
     CHECK ((state = 'rated' AND rating IS NOT NULL AND typeof(rating) = 'integer'
             AND rating BETWEEN 1 AND 5) OR (state <> 'rated' AND rating IS NULL)),
     CHECK (state <> 'not_inspected' OR length(trim(note)) > 0),
-    CHECK (state = 'rated' OR final_label IS NULL)
+    CHECK (state = 'rated' OR final_label IS NULL),
+    CHECK (observation_date IS NULL OR
+           (length(observation_date) = 10
+            AND observation_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'))
 );
