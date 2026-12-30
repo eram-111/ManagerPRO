@@ -9,13 +9,21 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "tsc work.test.ts --outDir .expo/tests --module commonjs --target es2022 --resolveJsonModule --esModuleInterop --skipLibCheck && node .expo/tests/mobile/work.test.js"
+    "test": "tsc work.test.ts drafts.test.ts media.test.ts review.test.ts data.test.ts Contractors.test.ts emailModel.test.ts repairsModel.test.ts storage.test.ts sync.test.ts voiceModel.test.ts Inbox.test.tsx Thread.test.tsx api.test.ts workflow.test.ts Voice.tsx Repairs.tsx Email.tsx Contractors.tsx --outDir .expo/tests --module commonjs --target es2022 --jsx react-jsx --resolveJsonModule --esModuleInterop --skipLibCheck --strict && node --test .expo/tests/mobile/work.test.js .expo/tests/mobile/drafts.test.js .expo/tests/mobile/media.test.js .expo/tests/mobile/review.test.js .expo/tests/mobile/data.test.js .expo/tests/mobile/Contractors.test.js .expo/tests/mobile/emailModel.test.js .expo/tests/mobile/repairsModel.test.js .expo/tests/mobile/storage.test.js .expo/tests/mobile/sync.test.js .expo/tests/mobile/voiceModel.test.js .expo/tests/mobile/Inbox.test.js .expo/tests/mobile/Thread.test.js .expo/tests/mobile/api.test.js .expo/tests/mobile/workflow.test.js"
   },
   "dependencies": {
     "@expo/metro-runtime": "6.1.2",
     "@expo/vector-icons": "15.0.2",
+    "@react-native-community/netinfo": "11.4.1",
     "expo": "54.0.13",
+    "expo-audio": "1.0.13",
+    "expo-crypto": "15.0.7",
+    "expo-file-system": "19.0.17",
     "expo-font": "14.0.9",
+    "expo-image-picker": "17.0.8",
+    "expo-modules-core": "3.0.21",
+    "expo-notifications": "0.32.12",
+    "expo-sqlite": "16.0.8",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-native": "0.81.4",
