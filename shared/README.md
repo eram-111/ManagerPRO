@@ -8,7 +8,7 @@ The files in this folder connect the phone, API, report and test work. Change a 
 | --- | --- |
 | `/v1/health` | `{"ok":true,"version":1}` |
 | `/v1/portfolio` | [Bundled index](portfolio.json), including the reference date, apartments with open tasks, and directory. Units with no tasks are included. |
-| `/v1/units/{unitId}` | One unit from the index plus an `items` list. Each entry has the shape in [move-in.json](move-in.json), optionally extended by `moveOut: {rating, note}` for completed synthetic records. Unknown unit returns HTTP 404. |
+| `/v1/units/{unitId}` | One unit with current open tasks, rescheduled dates, workflow stage and an `items` list. Each entry has the shape in [move-in.json](move-in.json), optionally extended by `moveOut: {rating, note}` for completed synthetic records. Unknown unit returns HTTP 404. |
 
 `maple-210` has the organizer's baseline only. `b1-101` has a future or due move-in, `b1-105` has an urgent repair, and `b1-201` has a quoted repair. The sample uses one tenancy per unit. Never treat a checklist number or a unit number alone as globally unique. Use unit details for inspection IDs. The bundled index stays unchanged.
 
@@ -40,7 +40,7 @@ Read `GET /v1/units/{unitId}` first. These additional fields from `b1-103` match
 
 ### Save and reload
 
-`PUT /v1/inspections/{inspectionId}` saves a partial draft. The body ID must match the route. Start at revision 0 and send the last acknowledged revision thereafter. Give each new edit a unique operation ID. Replay the identical body after a lost acknowledgement to recover the original response, even after newer saves.
+`PUT /v1/inspections/{inspectionId}` saves a partial draft and its sync event atomically. New inspection IDs must fit the 128-character finish limit. The body ID must match the route. Start at revision 0 and send the last acknowledged revision thereafter. Give each new edit a unique operation ID. Replay the identical body after a lost acknowledgement to recover the original response, even after newer saves or completion. New edits to a completed move return HTTP 409.
 
 ```json
 {

@@ -21,7 +21,9 @@ import json
 import sqlite3
 from typing import Any
 from unicodedata import category
+from uuid import uuid4
 
+MAX_ID_LEN = 128
 INITIAL_ORDER_STATUS = "Pending contractor contact"
 ORDER_STATUSES = (
     "Pending contractor contact",
@@ -183,13 +185,25 @@ class OrderError(ValueError):
 def _valid_id(value: Any) -> bool:
     return (
         isinstance(value, str)
-        and 0 < len(value) <= 128
+        and 0 < len(value) <= MAX_ID_LEN
         and value not in (".", "..")
         and "/" not in value
         and "\\" not in value
         and not value.lower().startswith(URI_PREFIXES)
         and not any(ch.isspace() or category(ch) in ("Cc", "Cf", "Cs") for ch in value)
     )
+
+
+def _work_order_id(db: sqlite3.Connection, inspection_id: str) -> str:
+    candidate = f"wo:{inspection_id}"
+    if len(candidate) > MAX_ID_LEN:
+        candidate = "wo-long:" + sha256(inspection_id.encode()).hexdigest()
+    # Repair tasks share the task ID space with user-created to-dos. A collision
+    # here would otherwise block every task projection after finish commits.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='task_events'").fetchone():
+        while db.execute("SELECT 1 FROM task_events WHERE task_id = ?", (candidate,)).fetchone():
+            candidate = "wo-alt:" + uuid4().hex
+    return candidate
 
 
 def _valid_rating(value: Any) -> bool:
@@ -640,10 +654,7 @@ def finish_inspection(
         suggested_set = set(normalized["suggestionItemIds"])
 
         completion_event_id = f"cmp:{inspection_id}"
-        work_order_id = f"wo:{inspection_id}" if ordered_selected else None
-        if work_order_id and len(work_order_id) > 128:
-            # Keep the generated ID usable by P3 without truncating the inspection key.
-            work_order_id = "wo-long:" + sha256(inspection_id.encode()).hexdigest()
+        work_order_id = _work_order_id(db, inspection_id) if ordered_selected else None
         completion_job_key = f"completion:{completion_event_id}"
         monthly_job_key = f"monthly:{reporting_month}"
 

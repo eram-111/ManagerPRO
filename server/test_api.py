@@ -149,6 +149,16 @@ class ApiTests(unittest.TestCase):
         self.check(self.api.get(self.route + "?revision=3"), 404)
         self.check(self.api.get(self.route + "?revision=abc"), 422)
 
+    def test_failed_sync_publication_does_not_consume_a_revision(self):
+        # The sync feed rejects operation IDs longer than 256 characters.
+        self.check(self.save([rated("1")], operationId="x" * 257), 422)
+        self.check(self.api.get(self.route), 404)
+        self.assertEqual(self.check(self.save([rated("1")]))["revision"], 1)
+
+        key = "i" * 129
+        self.check(self.api.put("/v1/inspections/" + key,
+                                json=draft(self.unit, [], inspectionId=key, operationId="long-id")), 422)
+
     def test_missing_draft_is_distinct_from_a_missing_route_or_old_revision(self):
         missing = self.check(self.api.get(self.route), 404)
         self.assertEqual(missing["code"], "missing_draft")
@@ -451,6 +461,31 @@ class ApiTests(unittest.TestCase):
             "itemIds": ["3"], "evidenceIds": ["room-photo-3"],
         }), 409)
         self.assertEqual(self.check(self.api.get(self.route))["observations"][2]["rating"], 2)
+
+    def test_finish_preserves_existing_todo_and_freezes_the_saved_inspection(self):
+        self.restart(auto_process_exports=False)
+        tid = "wo:" + self.unit["inspectionId"]
+        todo = {"taskId": tid, "kind": "To-do", "description": "Collect keys", "due": None,
+                "status": "Open", "priority": "Normal", "itemId": None}
+        self.check(self.api.put("/v1/tasks/" + quote(tid, safe=""), json={
+            "operationId": "keys", "unitId": self.unit["unitId"], "task": todo, "revision": 0,
+        }))
+        edits = [rated(item["itemId"]) for item in self.unit["items"]]
+        saved = self.check(self.save(edits, step="repairs"))
+        request = {"operationId": "finish-move", "revision": 1, "selectedItemIds": ["1"]}
+        receipt = self.check(self.api.post(self.route + "/finish", json=request))
+        self.assertNotEqual(receipt["workOrderId"], tid)
+        self.assertEqual(self.check(self.api.post(self.route + "/finish", json=request)), receipt)
+        self.check(self.save([rated("1", 2)], 1), 409)
+        self.assertEqual(self.check(self.save(edits, step="repairs")), saved)
+        self.assertEqual(self.check(self.api.get(self.route)), saved)
+
+        detail = self.check(self.api.get("/v1/units/" + self.unit["unitId"]))
+        self.assertIsNone(detail["inspectionId"])
+        self.assertIsNone(detail["inspectionKind"])
+        self.assertEqual(detail["stage"], "Pending contractor contact")
+        self.assertEqual({t["taskId"]: t["kind"] for t in detail["tasks"]},
+                         {tid: "To-do", receipt["workOrderId"]: "Repair"})
 
     def test_finish_work_order_contractor_email_reply_estimate_and_d6_exports(self):
         unit = self.check(self.api.get("/v1/units/b1-103"))
@@ -782,6 +817,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(after_unit["tenancyId"], before_unit["tenancyId"])
         self.assertEqual(after_unit["inspectionId"], before_unit["inspectionId"])
         self.assertEqual(after_unit["moveInDate"], "2027-01-02")
+        self.assertIn(rescheduled["task"], after_unit["tasks"])
 
         # Evidence for rescheduled move-in succeeds with new date and rejects stale fixture date.
         wav = fake_wav()

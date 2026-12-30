@@ -241,11 +241,14 @@ def require_ready(db, inspection_id, revision):
     return draft
 
 
-def save_draft(db: sqlite3.Connection, inspection_id, payload, *, source=None):
+def save_draft(db: sqlite3.Connection, inspection_id, payload, *, source=None,
+               prepare_save=None, record_change=None):
     """Apply a partial save on an idle connection. New drafts start at revision 0.
 
     On creation pass server-resolved unitId, tenancyId, kind, baselineId and
     ordered items in source. Later saves always use the original checklist.
+    The HTTP adapter can resolve the source and validate evidence in prepare_save,
+    then publish the revision with record_change, all under the same write lock.
     """
     _validate_request(inspection_id, payload)
     try:
@@ -253,6 +256,14 @@ def save_draft(db: sqlite3.Connection, inspection_id, payload, *, source=None):
     except (ValueError, TypeError):
         raise DraftError("Expected a valid JSON inspection request with finite numbers") from None
     digest = sha256(request_json.encode()).digest()
+
+    def publish(revision):
+        saved = get_draft(db, inspection_id, revision)
+        if record_change is not None:
+            # Idempotent even for a retry of a pre-upgrade save whose feed write failed.
+            record_change(db, saved, operation_id=payload["operationId"])
+        return saved
+
     with _write_transaction(db):
         receipt = db.execute("""
             SELECT request_hash, revision FROM inspection_revisions WHERE operation_id = ?
@@ -260,10 +271,12 @@ def save_draft(db: sqlite3.Connection, inspection_id, payload, *, source=None):
         if receipt:
             if receipt[0] != digest:
                 raise DraftError("Operation ID already used for a different request", 409)
-            return get_draft(db, inspection_id, receipt[1])
+            return publish(receipt[1])
 
         current = _snapshot(db, inspection_id)
         _check_revision(payload["revision"], current["revision"] if current else 0)
+        if prepare_save is not None:
+            source = prepare_save(db, inspection_id, payload)
         if current:
             if any(payload.get(key) != current[key] for key in IDENTITY):
                 raise DraftError("Inspection identity cannot change", 409)
@@ -306,4 +319,4 @@ def save_draft(db: sqlite3.Connection, inspection_id, payload, *, source=None):
         """, [(inspection_id, key, revision, item["state"], item["rating"], item["note"],
                json.dumps(item["mediaIds"]), item["finalLabel"], item["observationDate"])
               for key, item in edits.items()])
-        return get_draft(db, inspection_id, revision)
+        return publish(revision)

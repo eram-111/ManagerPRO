@@ -136,15 +136,18 @@ def _query_optional_str(name):
     return raw
 
 
-def _overlay_move_dates(db, unit):
-    """Overlay rescheduled move dates from durable P7 task_events without changing IDs."""
+def _overlay_tasks(db, unit):
+    """Use current tasks, retaining rescheduled dates even after a move closes."""
     rows = db.execute("""
         SELECT body FROM task_events WHERE cursor IN (
             SELECT MAX(cursor) FROM task_events WHERE unit_id = ? GROUP BY task_id
         ) ORDER BY cursor
     """, (unit["unitId"],)).fetchall()
+    unit["tasks"] = []
     for (raw_body,) in rows:
         task = json.loads(raw_body)
+        if task["status"] not in tasks.CLOSED:
+            unit["tasks"].append(task)
         if task.get("kind") == "Move-in" and task.get("due"):
             unit["moveInDate"] = task["due"]
         elif task.get("kind") == "Move-out" and task.get("due"):
@@ -165,6 +168,7 @@ def _unit(db, unit_id):
     arrival = f"move_in:{stay}"
     unit.update(tenancyId=f"stay:{stay}", baselineId=arrival if unit["items"] else None,
                 inspectionId=None, inspectionKind=None)
+    _overlay_tasks(db, unit)
     for task in unit["tasks"]:
         if task["status"] != "Open":
             continue
@@ -180,7 +184,6 @@ def _unit(db, unit_id):
             unit["checklist"] = [{key: item[key] for key in ("itemId", "room", "name")}
                                  for item in template["items"]]
             break
-    _overlay_move_dates(db, unit)
     return unit
 
 
@@ -196,18 +199,6 @@ def _move_task_id(db, unit_id, kind):
     return None
 
 
-def _is_task_closed(db, task_id):
-    if not task_id:
-        return False
-    row = db.execute(
-        "SELECT body FROM task_events WHERE task_id = ? ORDER BY revision DESC LIMIT 1",
-        (task_id,),
-    ).fetchone()
-    if not row:
-        return False
-    return json.loads(row[0]).get("status") in tasks.CLOSED
-
-
 def _existing(db, inspection_id):
     try:
         return inspections.get_draft(db, inspection_id)
@@ -217,16 +208,23 @@ def _existing(db, inspection_id):
         return None
 
 
-def _source(db, inspection_id, payload):
-    # Leave replays, edits and revision conflicts to B1's frozen snapshot.
-    if payload.get("revision") != 0 or _existing(db, inspection_id):
+def _prepare_save(db, inspection_id, payload):
+    # Called after replay and revision checks, under the draft write lock.
+    # Completion is authoritative even before the task feed catches up.
+    if payload["revision"] == 0 and len(inspection_id) > orders.MAX_ID_LEN:
+        abort(422, f"Inspection ID exceeds the finish limit of {orders.MAX_ID_LEN} characters")
+    task_id = _move_task_id(db, payload["unitId"], payload["kind"])
+    if db.execute("""
+        SELECT 1 FROM inspection_completions
+        WHERE inspection_id = ? OR resolved_task_id = ?
+    """, (inspection_id, task_id)).fetchone():
+        abort(409, "Open inspection task is already completed")
+    _verify_edits(db, inspection_id, payload)
+    if payload["revision"] != 0:
         return None
-    unit = _unit(db, payload.get("unitId"))
+    unit = _unit(db, payload["unitId"])
     if not unit["inspectionKind"]:
         abort(422, "No open inspection for this unit")
-    task_id = _move_task_id(db, unit["unitId"], unit["inspectionKind"])
-    if _is_task_closed(db, task_id):
-        abort(409, "Open inspection task is already completed")
     if inspection_id.startswith(("move_in:", "move_out:")) and inspection_id != unit["inspectionId"]:
         abort(422, "Inspection ID does not match the open task")
     return {"unitId": unit["unitId"], "tenancyId": unit["tenancyId"],
@@ -621,7 +619,12 @@ def create_app(
         if unit_id == "portfolio":
             abort(404, "Unit not found")
         with connect() as db:
-            return _unit(db, unit_id)
+            _project(db)
+            detail = _unit(db, unit_id)
+            state = orders.get_apartment_state(db, unit_id)
+            if state:
+                detail["stage"] = state["stage"]
+            return detail
 
     @app.get("/v1/units/<unit_id>/state")
     def unit_state(unit_id):
@@ -649,16 +652,8 @@ def create_app(
     def save(inspection_id):
         payload = _body()
         with connect() as db:
-            source = _source(db, inspection_id, payload)
-            # A reset also removes evidence. Detect the missing draft first so
-            # the phone can restore its local files before retrying revision 0.
-            revision = payload.get("revision")
-            if type(revision) is int and revision > 0 and not _existing(db, inspection_id):
-                abort(409, "Inspection revision conflict")
-            _verify_edits(db, inspection_id, payload)
-            saved = inspections.save_draft(db, inspection_id, payload, source=source)
-            sync.record_inspection_change(db, saved, operation_id=payload["operationId"])
-            return saved
+            return inspections.save_draft(db, inspection_id, payload, prepare_save=_prepare_save,
+                                          record_change=sync.record_inspection_change)
 
     @app.get("/v1/inspections/<inspection_id>")
     def load(inspection_id):
