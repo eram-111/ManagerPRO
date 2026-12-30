@@ -180,6 +180,8 @@ def _edit(db, tid, payload, action, sync):
     if not isinstance(payload, dict):
         raise TaskError("Expected task request")
     uid, op = _id(payload.get("unitId")), _id(payload.get("operationId"))
+    if op.startswith("p7:"):
+        raise TaskError("Reserved projection operation ID")
     allowed = {"taskId", "reason"} if action == "delete" else {"task"}
     if set(payload) - allowed - {"operationId", "unitId", "revision"}:
         raise TaskError("Unexpected task request fields")
@@ -222,6 +224,13 @@ def _edit(db, tid, payload, action, sync):
                            unit_id=uid, revision=revision + 1, action=action,
                            occurred_at=now, reason=payload.get("reason"),
                            payload={"unitId": uid, "task": task} if action == "upsert" else None)
+        if task["kind"] in MOVES and task["due"] != old["due"]:
+            # P6 skips the echo of its own task operation. Publish the unit date
+            # separately so it survives completion, without changing tenancy IDs.
+            field = "moveInDate" if task["kind"] == "Move-in" else "moveOutDate"
+            sync.record_change(db, operation_id=f"p7:date:{event['cursor']}",
+                               entity_type="apartment_status", entity_id=uid, unit_id=uid,
+                               action="upsert", occurred_at=now, payload={field: task["due"]})
         return event
 
 

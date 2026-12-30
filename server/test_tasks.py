@@ -60,7 +60,9 @@ class Tasks(unittest.TestCase):
         self.project()
         self.assertEqual(self.days(), [])
         self.assertEqual(self.save(edit), receipt)
-        self.sync.record_change.assert_called_once()
+        edit_change, date_change = self.sync.record_change.call_args_list
+        self.assertEqual(edit_change.kwargs["entity_type"], "task")
+        self.assertEqual(date_change.kwargs["payload"], {"moveOutDate": "2028-03-01"})
         with self.assertRaises(tasks.TaskError) as stale:
             self.save(task(), "late")
         self.assertEqual(stale.exception.status, 409)
