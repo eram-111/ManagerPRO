@@ -78,9 +78,11 @@ A `rated` row requires an integer 1–5. A `not_inspected` row requires a reason
 
 `summary.counts` covers `worse`, `better`, `same` and `uncomparable`. Use `unratedCurrentItemIds` for the D2 gate and `unresolvedDeclineItemIds` for human review. Only a decline can receive a manager's `finalLabel` of `normal_wear`, `damage` or `maintenance`. Suggestions remain separate. A missing rating on either side gives `uncomparable`.
 
-### Suggest labels from notes (D5)
+### Suggest labels, ratings and repairs
 
-Only an explicit online tap from saved Review calls `POST /v1/inspections/{inspectionId}/suggestions`. Skip, saving and reconnecting never call it. Supply the saved revision and selected unreviewed declines. Omit `evidenceIds` or send an empty array.
+Only an explicit online tap calls `POST /v1/inspections/{inspectionId}/suggestions`. Skip, saving and reconnecting never call it.
+
+- **D5 label suggestions from notes (`purpose: "label"`)**: Supply the saved revision and selected unreviewed declines. Omit `evidenceIds` or send an empty array.
 
 ```json
 {"purpose":"label","revision":1,"itemIds":["2"],"evidenceIds":[]}
@@ -101,9 +103,11 @@ The server loads the saved scores, item metadata and notes and checks for change
 }
 ```
 
-Abstentions include `{itemId, prompt}` in `unresolved`. Check the inspection, revision and unsaved edits again on the client. The API records suggestions separately without changing the draft revision. Comparison and reports retain earlier advice as stale after another save. Only a manager edit via PUT changes the final decision.
+Abstentions include `{itemId, prompt}` in `unresolved`. Check the inspection, revision and unsaved edits again on the client. The API records label suggestions separately without changing the draft revision. Comparison and reports retain earlier advice as stale after another save. Only a manager edit via PUT changes the final decision.
 
-### Upload and retrieve evidence
+- **P5 room media suggestions (`purpose: "rating"` or `"repair"`)**: Supply `revision`, optional `room`, `itemIds` (from a single room), and verified `evidenceIds` (photos and/or voice clips linked to those items). Missing or uncertain items return targeted retake prompts in `unresolved` and `resubmitItemIds` without mutating the draft. Configure server-side model/transcription endpoints via environment variables (`INSPECTION_ROOM_MODEL_URL`, `INSPECTION_ROOM_MODEL`, optional `INSPECTION_TRANSCRIBE_URL`); returns HTTP 503 when unconfigured and HTTP 409 if the draft changed mid-flight.
+
+### Upload, retrieve and delete evidence
 
 `PUT /v1/media/{mediaId}` accepts raw photo or voice bytes with the MIME type in `Content-Type`. Set `X-Media-Metadata` to `encodeURIComponent(JSON.stringify(metadata))`. This example matches the 48-byte WAV fixture in `server.test_media.fake_wav()`.
 
@@ -115,10 +119,11 @@ Abstentions include `{itemId, prompt}` in `unresolved`. Check the inspection, re
 }
 ```
 
-- Use the unit's move-in day and baseline ID for historical evidence, or the current inspection's move day and ID for current evidence. All linked items must be in the specified room. Use a UTC instant for `capturedAt` or null when unknown.
-- The verified receipt includes `mediaId`, `verified`, `mediaKind`, `contentType`, `sizeBytes`, `sha256`, `createdAt` and the owner, room, items and dates above. Reuse identical bytes and metadata on retries. Use a new ID for a replacement. See [B4 formats](../handoffs/B4.md) for the 15 MiB photo and 25 MiB voice limits.
+- Use the unit's move-in day and baseline ID for historical evidence, or the current inspection's move day and ID for current evidence. When a move task is rescheduled via `PUT /v1/tasks/{taskId}`, `GET /v1/units/{unitId}` and `PUT /v1/media/{mediaId}` overlay the rescheduled move date while preserving `tenancyId`, `baselineId` and `inspectionId`; exact retries of previously uploaded media remain idempotent. All linked items must be in the specified room. Use a UTC instant for `capturedAt` or null when unknown.
+- The verified receipt includes `mediaId`, `verified`, `mediaKind`, `contentType`, `sizeBytes`, `sha256`, `createdAt` and the owner, room, items and dates above. Reuse identical bytes and metadata on retries. Use a new ID for a replacement. Uploading under a previously deleted `mediaId` returns HTTP 409. See [B4 formats](../handoffs/B4.md) for the 15 MiB photo and 25 MiB voice limits.
 - Include only verified current IDs linked to that item in the draft's `mediaIds`. The comparison and report look up linked baseline evidence separately. Keep paths and device metadata out of the draft.
 - `GET /v1/media/{mediaId}?unitId=…&tenancyId=…&inspectionId=…` checks all three owner fields and returns verified bytes with their stored MIME type.
+- `DELETE /v1/media/{mediaId}` accepts `{operationId, mediaId, owner, reason}` as JSON, verifies ownership, removes the blob and records a sync tombstone idempotently. Deleting an unknown `mediaId` returns HTTP 404.
 
 ### Export a reviewed report
 
@@ -132,17 +137,138 @@ HTTP 201 returns `reportId`, `downloadPath`, `filename`, `contentType`, `sizeByt
 
 Save Review before export. All current ratings and all declined-item decisions are required. The [proposal for explicitly uninspected items](../PLAN.md#open-decisions) remains pending. Export never advances a stage, finishes an inspection or queues an Excel workbook.
 
+## Workflow, sync and Excel routes
+
+All write routes below persist to durable SQLite tables outside `demo`, survive reseeding, and project order, task and matched-reply updates into `/v1/changes`.
+
+### Finish inspection and work orders (P1)
+
+Advance the saved draft to `step: "repairs"` (requiring all current items rated under D2), then call `POST /v1/inspections/{inspectionId}/finish`. Replay the identical body after a lost acknowledgement to receive the original receipt without duplicate work orders or D6 exports.
+
+```json
+{
+  "operationId":"op-finish-demo",
+  "revision":3,
+  "selectedItemIds":["2"],
+  "itemActions":{"2":"repair"},
+  "completionDate":"2027-01-07"
+}
+```
+
+| Route | Behavior |
+| --- | --- |
+| `POST /v1/inspections/{inspectionId}/finish` | Atomically commits completion, resolves the unit's move task, creates zero or one `Pending contractor contact` work order (`Urgent` when any selected item is 1/5), queues D6 completion and monthly roll-up jobs, projects sync/task updates and runs pending export jobs. |
+| `GET /v1/inspections/{inspectionId}/completion` | Returns the durable completion receipt or HTTP 404. |
+| `GET /v1/work-orders?unitId=&status=` | Lists durable work orders (`{"workOrders":[...]}`). |
+| `GET /v1/work-orders/{workOrderId}` | Returns one work order and its checklist-ordered lines or HTTP 404. |
+| `GET /v1/units/{unitId}/state` | Returns durable apartment workflow state (`openWorkOrderId`, `stage`, `lastCompletedInspectionId`, `updatedAt`). |
+
+### Contractor directory (P2)
+
+Seeded once from `demo` without overwriting manager edits or soft deletes. Removing a contractor keeps `active: false` and `deletedAt` so historical orders and threads stay intact.
+
+```json
+{
+  "operationId":"op-contractor-demo",
+  "contractorId":"contractor-demo",
+  "name":"Harbor Repairs",
+  "trade":"General",
+  "phone":"555-0199",
+  "email":"harbor@demo.invalid"
+}
+```
+
+| Route | Behavior |
+| --- | --- |
+| `GET /v1/contractors?q=&trade=&includeDeleted=0` | Multi-word search across name, trade, phone and email (`{"contractors":[...]}`). |
+| `GET /v1/contractors/{contractorId}?includeDeleted=1` | Fetches one contractor; pass `includeDeleted=1` for historical thread/quote lookups. |
+| `POST /v1/contractors` | Creates a contractor (HTTP 201), idempotent on `operationId`. |
+| `PATCH` or `PUT /v1/contractors/{contractorId}` | Updates fields with optimistic `revision` check (HTTP 409 on stale revision). |
+| `DELETE /v1/contractors/{contractorId}` | Soft-deletes with `{operationId, revision}` and records a sync tombstone. |
+
+### Contractor email (P3)
+
+| Route | Behavior |
+| --- | --- |
+| `POST /v1/mail/drafts` | Starts or resumes a contractor email draft using trusted DB work-order and contractor records (rejects client-supplied `order`/`contractor` snapshots with HTTP 422). |
+| `GET /v1/mail/drafts/{draftId}` | Returns draft state, revision, photo readiness and attachments. |
+| `PUT /v1/mail/drafts/{draftId}` | Saves manual edits (`operationId`, `revision`, `recipientEmail`, `subject`, `body`, `attachmentMediaIds`). |
+| `POST /v1/mail/drafts/{draftId}/photos` | Swaps in a retaken verified photo while preserving manual text edits. |
+| `POST /v1/mail/drafts/{draftId}/ai-draft` | Explicit online AI draft request; returns `retake_required` if any line lacks a clear photo, or `ready` with `aiDraft`. Returns HTTP 503 if no model is configured. |
+| `POST /v1/mail/drafts/{draftId}/send` | Explicit online send requiring `{sendRequestId, revision, confirmed: true, preview}`. Rejects missing `preview` (HTTP 422), preview/saved mismatch (HTTP 409), unconfigured transport (HTTP 503), and provider timeout (HTTP 504 with `deliveryState: "uncertain"`, leaving contact pending). Confirmed send advances the work order to `Awaiting estimate`. |
+| `POST /v1/mail/drafts/{draftId}/reconcile` | Checks provider status for `{sendRequestId}` without blindly resending, projecting confirmed contact on reconciliation. |
+| `GET /v1/mail/threads?workOrderId=&unitId=&contractorId=` | Lists contractor correspondence threads (`{"threads":[...]}`). |
+| `GET /v1/mail/threads/{threadId}` | Returns thread metadata, frozen contact snapshot, drafts and messages. |
+
+### Replies, Inbox and estimates (P4)
+
+| Route | Behavior |
+| --- | --- |
+| `POST /v1/replies/webhook` | Accepts raw provider bytes and authenticates via the server-configured verifier (HTTP 503 if unconfigured, HTTP 403 if unverified). Deduplicates by `providerMessageId`, matches sent threads, projects matched replies into `/v1/changes` and drains optional push notifications. Unmatched mail stays in a private review queue. |
+| `GET /v1/replies/unmatched` | Lists private unmatched inbound receipts (`{"unmatched":[...]}`). |
+| `POST /v1/replies/unmatched/{providerId}/retry` | Retries matching an unmatched receipt after send reconciliation. |
+| `GET /v1/replies/inbox?after=0&limit=100` | Pages matched inbound Inbox events (`{"items":[...],"readReplyIds":[...]}`). |
+| `GET /v1/replies/read-ids` | Returns acknowledged reply IDs (`{"replyIds":[...]}`) for cross-device read refresh. |
+| `POST /v1/replies/notifications/drain` | Drains pending push alerts via the configured notifier (`{"delivered":n}`; HTTP 503 if unconfigured). |
+| `GET /v1/replies/threads/{threadId}` | Returns the Thread screen projection (`lines`, `revision`, `editable`, `messages` with `unread`). |
+| `POST /v1/replies/threads/{threadId}/messages/{replyId}/read` | Marks one inbound reply read without advancing or modifying the work order. |
+| `POST /v1/replies/threads/{threadId}/messages/{replyId}/analyze` | Read-only explicit CAD price extraction returning per-item `suggestions` and unallocated `separate` totals/taxes. |
+| `POST` or `PUT /v1/replies/threads/{threadId}/estimates` | Saves reviewed per-item `amountCents` (integer CAD cents, `0` distinct from `null`, optional `replyId` source check) with optimistic `revision` and `operationId` replay; advances `Awaiting estimate` to `Estimate received` without creating exports. |
+
+### Sync feed, tasks and move reminders (P6, P7)
+
+```json
+{
+  "operationId":"op-todo-demo",
+  "unitId":"b1-103",
+  "revision":0,
+  "task":{
+    "taskId":"todo-demo-1",
+    "kind":"To-do",
+    "description":"Verify corridor bulb",
+    "due":"2027-01-06",
+    "status":"Open",
+    "priority":"Normal",
+    "itemId":null
+  }
+}
+```
+
+| Route | Behavior |
+| --- | --- |
+| `GET /v1/changes?after=0&limit=100&entityTypes=&unitId=` | Projects pending order/reply updates and returns ordered upserts/deletions, `nextCursor`, `latestCursor` and `hasMore`. Returns HTTP 409 with `resetRequired: true` when `after > latestCursor`. |
+| `GET /v1/tasks?unitId=` | Lists open tasks (`{"tasks":[...]}`). |
+| `PUT /v1/tasks/{taskId}` | Creates/updates a to-do or reschedules an open move date only (cannot close or bypass inspection finish). Publishes task and rescheduled apartment date changes to `/v1/changes`. |
+| `DELETE /v1/tasks/{taskId}` | Deletes a to-do with `{operationId, unitId, taskId, revision, reason?}`. |
+| `GET /v1/tasks/history?after=0&limit=100&unitId=` | Pages immutable non-seed task revisions (`{"events":[...]}`). |
+| `GET /v1/tasks/reminders?timeZone=` | Computes previous-day and move-day local reminders for open moves using configured building time zones or optional query fallback (`{"reminders":[...]}`). |
+| `POST /v1/tasks/reminders` | Computes open-move reminder days from `{"zones":{"unitId":"IANA/Zone"}}`. |
+
+### Workbook imports and D6 Excel exports (P8)
+
+Upload raw `.xlsx` bytes (`Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, 10 MiB limit) with optional percent-encoded JSON metadata in `X-Workbook-Metadata` (`workbookFormat`, `filename`, `unitId`, `tenancyId`, `tenancyMap`, `includeMoveOut`) or query parameters.
+
+| Route | Behavior |
+| --- | --- |
+| `POST /v1/workbooks/imports/preview` | Validates sheets, columns, dates, ratings, IDs and duplicates with row/column feedback without writing to SQLite. |
+| `POST /v1/workbooks/imports` | Atomically commits a validated baseline import (HTTP 201, or HTTP 200 with `duplicate: true` on exact repeat; HTTP 409 on baseline overwrite conflict). |
+| `GET /v1/workbooks/imports?unitId=&tenancyId=` | Lists durable workbook imports (`{"imports":[...]}`). |
+| `GET /v1/workbooks/imports/{importId}` | Returns one committed workbook import receipt and parsed items. |
+| `GET /v1/exports/jobs?reportingMonth=&jobKind=&status=` | Lists D6 completion and monthly roll-up jobs (`{"jobs":[...]}`). |
+| `GET /v1/exports/jobs/{jobKey}` | Returns one export job record. |
+| `POST /v1/exports/jobs/run` | Executes up to `limit` (default 50) pending export jobs idempotently (`{"results":[...]}`). |
+| `POST /v1/exports/jobs/{jobKey}/run` | Executes or verifies one export job idempotently. |
+| `POST /v1/exports/jobs/{jobKey}/retry` | Resets a failed job to `pending` while keeping its `jobKey` and revision. |
+| `POST /v1/exports/jobs/reclaim` | Reclaims stale `running` jobs older than `olderThanSeconds` (default 300). |
+| `GET /v1/exports/artifacts?jobKey=&includeSuperseded=0` | Lists generated XLSX artifact metadata with relative `downloadPath` (`{"artifacts":[...]}`). |
+| `GET /v1/exports/artifacts/{outputKey}` | Streams SHA-256 verified XLSX bytes as `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` with `Content-Disposition: attachment`. |
+
 ### Errors and checks
 
-Errors return JSON with `error` and, where applicable, `field`, `itemId`, `mediaId` or `unresolvedItemIds`. HTTP 403 indicates an owner mismatch, 404 a missing resource, 409 a conflict or wrong step, 413 a size limit, 415 a missing JSON content type and 422 invalid input or unresolved items. Model failures return 502 and unavailable configuration returns 503. Keep manual review available and preserve the local draft on failures.
+Errors return JSON with `error` and, where applicable, `field`, `itemId`, `mediaId`, `unresolvedItemIds`, `deliveryState`, `sendRequestId`, `errors` or `resetRequired`. HTTP 403 indicates an owner or signature failure, 404 a missing resource, 409 a conflict or wrong step, 413 a size limit, 415 a missing JSON content type and 422 invalid input or unresolved items. Model failures return 502, unavailable provider configuration returns 503 and uncertain mail delivery timeouts return 504. Keep manual workflows available and preserve local drafts on failures.
 
-Run `python -m unittest server.test_api -v` for the examples and `python -m unittest discover -s server -v` for the integrated suite.
+Run `python -m unittest server.test_api -v` for the contract examples and HTTP routes, and `python -m unittest discover -s server -v` for the full server suite.
 
-## Planned interfaces
+## Open provider configuration
 
-| Planned action | Input and output |
-| --- | --- |
-| POST `/v1/inspections/{id}/finish` | Operation ID, confirmed revision and selected item IDs. Return inspection ID and optional work order ID. Schedule the D6 completion export once. Replay returns the same result without another export. |
-| GET `/v1/changes?after={cursor}` | Ordered upserts and deletions with operation IDs, next cursor and hasMore. Push pending changes to their ordinary resource endpoints before pulling. |
-
-Rating and repair AI, contractors, messages, estimates and Excel exports remain with their task owners. Extend this contract when agreeing on them.
+No external AI model, speech transcriber, outbound mail provider, inbound webhook secret, push transport, building time zone map or reminder clock time is hardcoded. Live provider adapters and retention/auth rules remain open owner decisions per [PLAN.md](../PLAN.md#open-decisions).
