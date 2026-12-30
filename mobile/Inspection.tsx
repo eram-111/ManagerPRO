@@ -9,10 +9,10 @@ import type { Item, Unit } from './data';
 import { Draft, Edit, Observation, backStep, editItem, progress, scores, skipAI } from './drafts';
 import { ink, line, muted, teal, ui } from './theme';
 
-type Props = {
+export type InspectionProps = {
   unit: Unit;
   draft: Draft;
-  change: (next: Draft) => void;
+  change: (next: Draft) => boolean;
   saveFailed: boolean;
   exit: () => void;
 };
@@ -86,7 +86,15 @@ function ConfirmSkip({ cancel, confirm }: { cancel: () => void; confirm: () => v
   </Modal>;
 }
 
-export default function Inspection({ unit, draft, change, saveFailed, exit }: Props) {
+// Apartment owns local persistence. App supplies the integrated screen stack.
+export const InspectionRoute = React.createContext(CaptureStep);
+
+export default function Inspection(props: InspectionProps) {
+  const Screen = React.useContext(InspectionRoute);
+  return <Screen {...props} />;
+}
+
+export function CaptureStep({ unit, draft, change, saveFailed, exit }: InspectionProps) {
   const [confirming, setConfirming] = useState(false);
   const { rooms, room, next, remaining, total } = progress(draft);
   const review = draft.step === 'review';

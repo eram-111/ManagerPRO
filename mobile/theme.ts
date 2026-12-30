@@ -15,6 +15,13 @@ export const ui = StyleSheet.create({
   heading: { fontSize: 17, color: ink, fontWeight: '600' },
   body: { fontSize: 15, color: ink, lineHeight: 22 },
   caption: { fontSize: 13, lineHeight: 19, color: muted },
+  action: {
+    flexDirection: 'row', gap: 8, backgroundColor: teal, alignItems: 'center', justifyContent: 'center',
+    minHeight: 50, padding: 12, borderRadius: 14,
+  },
+  actionText: { color: teal, fontSize: 16, fontWeight: '600' },
+  warning: { color: '#86350a', fontSize: 14, lineHeight: 20 },
+  syncBar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20, paddingVertical: 4 },
   pill: { borderRadius: 24, backgroundColor: '#e4ece9', paddingVertical: 10, paddingHorizontal: 15 },
   card: { backgroundColor: 'white', borderRadius: 16, borderWidth: 1, borderColor: line, padding: 16, gap: 9 },
   list: { gap: 10, paddingHorizontal: 18, paddingBottom: 30 },
