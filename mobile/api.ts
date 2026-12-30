@@ -13,6 +13,21 @@ const thread = (key: string) => '/replies/threads/' + id(key);
 const message = (key: string, reply: string) => thread(key) + '/messages/' + id(reply);
 const draft = (key: string) => '/mail/drafts/' + id(key);
 
+type Artifact = { outputKey: string; filename: string; downloadPath: string; superseded: boolean };
+
+export async function excelDownloads() {
+  const { artifacts } = await read<{ artifacts: Artifact[] }>('/exports/artifacts');
+  if (!Array.isArray(artifacts)) throw new Error('Invalid export list');
+  return artifacts.filter(file => !file.superseded).reverse().map(file => {
+    const { filename, outputKey, downloadPath } = file;
+    if (!isOpaqueId(outputKey) || !outputKey.endsWith('.xlsx') || !isOpaqueId(filename) ||
+        !filename.endsWith('.xlsx') || downloadPath !== '/v1/exports/artifacts/' + id(outputKey)) {
+      throw new Error('Invalid workbook link');
+    }
+    return { filename, url: apiOrigin() + downloadPath };
+  });
+}
+
 export const workApi = {
   async history(cursor: number) {
     const result = await read<{ events: HistoryEvent[] }>('/tasks/history?after=' + cursor + '&limit=100');

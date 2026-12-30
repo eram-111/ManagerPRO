@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { emailApi, phoneTransport, workApi } from './api';
+import { emailApi, excelDownloads, phoneTransport, workApi } from './api';
 import { createInitialEmailDraft, EmailDraftState, sendPayloadFingerprint } from './emailModel';
 import { SyncTransportError } from './sync';
 
@@ -238,4 +238,16 @@ test('bad envelopes or unrelated receipts never silently advance work state', as
   await assert.rejects(workApi.history(0), /history/);
   await assert.rejects(workApi.readReplyIds(), /read receipts/);
   await assert.rejects(workApi.acknowledge('thread', 'reply'), /Unconfirmed/);
+});
+
+test('Excel links stay on the configured API and omit superseded monthly exports', async t => {
+  const file = { outputKey: 'monthly-2026-12-r2.xlsx', filename: 'monthly-rollup-2026-12-r2.xlsx',
+    downloadPath: '/v1/exports/artifacts/monthly-2026-12-r2.xlsx', superseded: false };
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    assert.equal(url, origin + '/v1/exports/artifacts');
+    return Response.json({ artifacts: [{ ...file, superseded: true }, file] });
+  });
+  assert.deepEqual(await excelDownloads(), [{ filename: file.filename, url: origin + file.downloadPath }]);
+  file.downloadPath = 'https://other.invalid/download.xlsx';
+  await assert.rejects(excelDownloads(), /Invalid workbook/);
 });

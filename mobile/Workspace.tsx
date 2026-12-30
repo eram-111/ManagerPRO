@@ -7,7 +7,7 @@ import * as Picker from 'expo-image-picker';
 import Feather from '@expo/vector-icons/Feather';
 import { apiOrigin, shortDate, Task, Unit } from './data';
 import { alerts, deviceStores, enableAlerts, listenAlerts, listenNetwork, readUri, settings } from './native';
-import { emailApi, workApi } from './api';
+import { emailApi, excelDownloads, workApi } from './api';
 import {
   initialize, loadUnit, openVisit, Phone, VisitState, workClock, reportKey, selectionKey, stageKey,
 } from './workflow';
@@ -183,6 +183,7 @@ function RatingPips({ score }: { score: number | null }) {
 }
 
 export function SyncPanel({ app, back }: { app: Runtime; back: () => void }) {
+  const [downloads, setDownloads] = useState<Awaited<ReturnType<typeof excelDownloads>>>();
   const [outbox, setOutbox] = useState<OutboxOperation[]>([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -233,6 +234,18 @@ export function SyncPanel({ app, back }: { app: Runtime; back: () => void }) {
           })} />)}
       </>}
     </View>)}
+    <View style={ui.card}>
+      <Text style={ui.heading}>Excel exports</Text>
+      <Text style={ui.body}>Completed inspections and monthly roll-ups are available after sync.</Text>
+      <Action label={downloads ? 'Refresh Excel downloads' : 'Show Excel downloads'} disabled={busy || !app.online}
+        run={() => run(async () => {
+          try { setDownloads(await excelDownloads()); }
+          catch { setMessage('Could not load Excel exports. Check the connection and retry.'); }
+        })} />
+      {downloads?.length === 0 && <Text style={ui.caption}>No workbooks available yet.</Text>}
+      {downloads?.map(file => <Action key={file.url} label={file.filename} disabled={!app.online}
+        run={() => { void Linking.openURL(file.url).catch(() => setMessage('Workbook unavailable.')); }} />)}
+    </View>
     <View style={ui.card}>
       <Text style={ui.heading}>Move reminders</Text>
       <Text style={ui.body}>The Inbox keeps move reminders even when device alerts are off.</Text>

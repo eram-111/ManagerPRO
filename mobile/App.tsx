@@ -29,7 +29,7 @@ import { buildReviewModel, markReviewNotInspected, setReviewNote, setReviewRatin
 import { fonts, palette, shadowCard, shadowFrame, ui } from './theme';
 import Inbox, { ReplyMode, ReplySort } from './Inbox';
 import {
-  Filters, InboxSection, WorkUnit, allWork, inboxEntries, toggleCategory, urgency, urgencyOrder,
+  Filters, InboxSection, WorkUnit, allWork, toggleCategory, urgency, urgencyOrder,
   workQueue, workTypes,
 } from './work';
 
@@ -800,22 +800,17 @@ function Workspace() {
       { key: 'Overdue', title: 'Overdue', dot: palette.warningSolid, data: [] },
       { key: 'Due today', title: 'Due today', dot: palette.infoSolid, data: [] },
       { key: 'Upcoming', title: 'Upcoming', dot: palette.mutedSoft, data: [] },
+      { key: 'Undated', title: 'Undated', dot: palette.mutedSoft, data: [] },
     ];
     for (const entry of listQueue) {
       const level = entry.task ? urgency(entry.task, entry.unit.localDay ?? asOf) : null;
-      const target = level === 'Unsafe' ? groups[0]
-        : level === 'Overdue' ? groups[1]
-          : level === 'Due today' ? groups[2]
-            : groups[3];
-      target.data.push(entry);
+      groups[urgencyOrder.indexOf(level ?? 'Undated')].data.push(entry);
     }
     return groups.filter(group => group.data.length > 0);
   }, [listQueue, asOf]);
 
-  const unreadBadge = useMemo(() => {
-    if (!portfolio) return 0;
-    return inboxEntries(units, asOf, 'Replies').filter(e => e.unread).length;
-  }, [portfolio, units, asOf]);
+  const unreadBadge = useMemo(() => units.reduce((total, unit) =>
+    total + (unit.events?.filter(event => event.unread).length ?? 0), 0), [units]);
 
   if (failure || !app || !portfolio) return <View style={ui.header}>
     <Text style={styles.headerMeta}>ManagerPRO</Text>

@@ -304,7 +304,9 @@ export function liveWork(portfolio: Portfolio, orders: Order[], replies: Reply[]
     for (const event of events) if (read.has(event.id)) event.unread = false;
     return work;
   });
-  return { portfolio: { ...portfolio, units }, history, reminders };
+  // Use the live device date in the header. Each task still uses its building's day.
+  const asOf = wallTime(clock.now, Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC').slice(0, 10);
+  return { portfolio: { ...portfolio, units, asOf }, history, reminders };
 }
 
 // P6 persists the tasks, order summaries and replies. Only timeline pages, viewed
