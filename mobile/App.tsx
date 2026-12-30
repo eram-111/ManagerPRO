@@ -548,7 +548,7 @@ function InspectionFlow({ app, unit, initial, exit, contact }: {
     setSaved(record);
     setDirty(record.dirty);
     if (remote && (record.dirty || !record.revision)) {
-      throw new Error('Saved locally. Check sync before using the server.');
+      throw new Error('Saved locally. Check sync before using the server. Tap Sync and reminders to resolve any conflict.');
     }
     return record;
   }
@@ -1061,7 +1061,7 @@ function Workspace() {
                 <Text style={styles.queueSectionCount}>
                   {hasFilters ? 'Filtered' : 'Up next'}
                 </Text>
-                {` · ${queue.length} ${queue.length === 1 ? 'apartment' : 'apartments'}`}
+                {` · ${listQueue.length} ${showSpotlight ? 'more' : listQueue.length === 1 ? 'apartment' : 'apartments'}`}
               </Text>
               <View style={[ui.row, { gap: 12 }]}>
                 {hasFilters && (

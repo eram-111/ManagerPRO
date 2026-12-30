@@ -3,7 +3,7 @@ import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native
 import { requireOptionalNativeModule } from 'expo';
 import { File as DeviceFile } from 'expo-file-system';
 import Feather from '@expo/vector-icons/Feather';
-import { ink, line, muted, teal, ui } from './theme';
+import { ink, line, muted, palette, teal, ui } from './theme';
 import {
   InFlightRoomAIContext,
   NativeVoiceModule,
@@ -752,10 +752,10 @@ function RoomVoice({
         {recording ? (
           <View style={styles.recordingBox}>
             <View style={ui.between}>
-              <Text accessibilityLiveRegion="polite" style={[ui.heading, { color: '#963f19' }]}>
+              <Text accessibilityLiveRegion="polite" style={[ui.heading, { color: palette.warning }]}>
                 Recording · {formatDuration(elapsedSec * 1000)}
               </Text>
-              <Feather name="mic" size={18} color="#963f19" />
+              <Feather name="mic" size={18} color={palette.warning} />
             </View>
             <View style={ui.row}>
               <Pressable
@@ -883,7 +883,7 @@ function RoomVoice({
                         style={styles.smallBtn}
                         onPress={() => removeClip(clip)}
                       >
-                        <Text style={[styles.smallBtnText, { color: '#963f19' }]}>Remove</Text>
+                        <Text style={[styles.smallBtnText, { color: palette.danger }]}>Remove</Text>
                       </Pressable>
                     )}
                   </View>
@@ -952,6 +952,23 @@ function RoomVoice({
             </Pressable>
           )}
         </View>
+        {!online && !errorText && (
+          <Text style={ui.caption}>Offline — reconnect to run Room AI, or continue entering ratings manually.</Text>
+        )}
+        {online && draft.skippedAI && !errorText && (
+          <Text style={ui.caption}>Room AI was skipped for this draft. Enter ratings manually.</Text>
+        )}
+        {saveFailed && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            Unsaved local edits block Room AI. Resolve saving above first.
+          </Text>
+        )}
+        {!!errorText && (
+          <Text accessibilityRole="alert" style={styles.error}>{errorText}</Text>
+        )}
+        {!!statusText && (
+          <Text accessibilityLiveRegion="polite" style={styles.status}>{statusText}</Text>
+        )}
       </View>
 
       {/* Targeted retakes for missing or uncertain items */}
@@ -1062,7 +1079,7 @@ function RoomVoice({
             <View key={item.itemId} style={styles.suggestionRow}>
               <View style={ui.between}>
                 <Text style={[ui.heading, { flex: 1 }]}>{item.name}</Text>
-                <Text style={[ui.kicker, { color: suggestion.action === 'replace' ? '#af3426' : teal }]}>
+                <Text style={[ui.kicker, { color: suggestion.action === 'replace' ? palette.danger : teal }]}>
                   {suggestion.action.toUpperCase()} · {formatSourceLabel(suggestion.source).toUpperCase()}
                 </Text>
               </View>
@@ -1090,27 +1107,29 @@ function RoomVoice({
 const styles = StyleSheet.create({
   section: { gap: 10 },
   badge: { borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
-  badgeOnline: { backgroundColor: '#e0f1eb' },
+  badgeOnline: { backgroundColor: palette.primarySoft },
   badgeOnlineText: { color: teal, fontSize: 12, fontWeight: '700' },
-  badgeOffline: { backgroundColor: '#fff0df' },
-  badgeOfflineText: { color: '#86350a', fontSize: 12, fontWeight: '700' },
-  badgeMuted: { backgroundColor: '#e4ece9' },
+  badgeOffline: { backgroundColor: palette.warningSoft },
+  badgeOfflineText: { color: palette.warning, fontSize: 12, fontWeight: '700' },
+  badgeMuted: { backgroundColor: palette.surfaceSubtle },
   badgeMutedText: { color: muted, fontSize: 12, fontWeight: '700' },
   badgeText: { fontSize: 12, fontWeight: '700' },
-  error: { color: '#963f19', fontSize: 14, lineHeight: 20, fontWeight: '600' },
-  status: { color: teal, fontSize: 14, lineHeight: 20, fontWeight: '600' },
-  recordingBox: { padding: 12, borderRadius: 12, backgroundColor: '#fff4ea', gap: 10 },
+  error: { color: palette.warning, fontSize: 13.5, lineHeight: 19, fontWeight: '600' },
+  status: { color: teal, fontSize: 13.5, lineHeight: 19, fontWeight: '600' },
+  recordingBox: { padding: 12, borderRadius: 12, backgroundColor: palette.warningSoft, borderWidth: 1, borderColor: palette.warningBorder, gap: 10 },
   primaryBtn: {
     backgroundColor: teal,
-    borderRadius: 12,
+    borderRadius: 14,
     padding: 12,
     minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
   secondaryBtn: {
-    backgroundColor: '#e4ece9',
-    borderRadius: 12,
+    backgroundColor: palette.primarySoft,
+    borderWidth: 1,
+    borderColor: palette.primaryBorder,
+    borderRadius: 14,
     padding: 12,
     minHeight: 48,
     flexDirection: 'row',
@@ -1119,7 +1138,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   ghostBtn: {
-    borderRadius: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: palette.line,
+    backgroundColor: palette.surface,
     padding: 12,
     minHeight: 48,
     alignItems: 'center',
@@ -1134,7 +1156,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 12,
-    backgroundColor: '#e4ece9',
+    backgroundColor: palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: palette.line,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1149,7 +1173,9 @@ const styles = StyleSheet.create({
   },
   smallPrimaryText: { color: 'white', fontSize: 14, fontWeight: '600' },
   smallBtn: {
-    backgroundColor: '#e4ece9',
+    backgroundColor: palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: palette.line,
     borderRadius: 10,
     paddingHorizontal: 12,
     minHeight: 44,
@@ -1172,8 +1198,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   warnBadge: {
-    color: '#86350a',
-    backgroundColor: '#fff0df',
+    color: palette.warning,
+    backgroundColor: palette.warningSoft,
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 8,
@@ -1183,7 +1209,7 @@ const styles = StyleSheet.create({
   },
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(20,47,48,0.45)',
+    backgroundColor: 'rgba(23, 17, 21, 0.44)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 20,
