@@ -201,6 +201,18 @@ Total: CAD 600"""
         with self.assertRaises(r.ReplyError):
             r.analyze_estimate(self.db, "thread", mid)
 
+    def test_p3_ordinal_conflict_and_combined_price(self):
+        # The first checklist ID is "2", but the second numbered email line is Bedroom Trim.
+        with self.db:
+            self.db.execute("UPDATE work_order_lines SET item_id='2' WHERE position=0")
+        body = "Item 2: CAD 25\nCAD 500 for both items\nHST (13%): CAD 65"
+        mid = receive(self.db, body=body)["replyId"]
+        result = r.analyze_estimate(self.db, "thread", mid)
+        self.assertEqual(result["suggestions"], [])
+        self.assertEqual([(p["kind"], p["amountCents"]) for p in result["separate"]],
+                         [("unallocated", 50000), ("tax", 6500)])
+        self.assertEqual(r.get_thread(self.db, "thread")["status"], "Awaiting estimate")
+
     def test_walkthrough_replay_review_manual_reanalysis(self):
         db = self.db
         event = dict(body="Item 18: CAD $24.50\nTotal: CAD 800")

@@ -38,9 +38,10 @@ def _write(db):
     db.execute("BEGIN IMMEDIATE")
     try:
         yield
-        db.commit()
+        db.execute("COMMIT")
     except BaseException:
-        db.rollback()
+        if db.in_transaction:
+            db.execute("ROLLBACK")
         raise
 
 
@@ -253,8 +254,8 @@ def _order(db, thread_id):
         "editable": bool(assigned and status in ("Awaiting estimate", "Estimate received", "Repair in progress")),
         "lines": [{"position": pos, "itemId": item, "room": room, "name": name, "action": action,
                    "beforeRating": before, "afterRating": after, "note": note, "mediaIds": json.loads(media),
-                   "finalLabel": label, "source": source, "estimateCents": price}
-                  for pos, item, room, name, action, before, after, note, media, label, source, price in lines],
+                   "finalLabel": final, "source": source, "estimateCents": price}
+                  for pos, item, room, name, action, before, after, note, media, final, source, price in lines],
     }
 
 
@@ -284,16 +285,21 @@ _NUMBER = r"(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,14})(?:\.[0-9]{1,2})?"
 _PRICE = rf"(?:(?:CAD(?:\s*\$)?|CA?\$)\s*{_NUMBER}|\$?{_NUMBER}\s*CAD)"
 _AMOUNT_FIRST = re.compile(rf"(?:estimated?\s+)?({_PRICE})\s+for\s+(.+?)\.?", re.I)
 _AMOUNT_LAST = re.compile(rf"(.+?)(?:[:–—]\s*| -\s+|\s+)({_PRICE})\.?", re.I)
-_SEPARATE = {"tax", "taxes", "hst", "gst", "pst", "qst"}
-_TOTALS = {"total", "subtotal", "grand total", "lump sum", "all work", "estimate", "quote"}
+_TAX = re.compile(r"(?:tax(?:es)?|[hgpq]st)(?:\s*\(?[0-9]{1,2}(?:\.[0-9]+)?%\)?)?")
+_TOTAL = re.compile(r"(?:grand total|total|subtotal|lump[ -]sum|all work|estimate|quote)(?: for .+)?"
+                    r"|(?:both|all)(?: items| repairs)?")
 
 
 def _extract(body, lines):
     aliases = defaultdict(set)
-    for line in lines:
-        for name in (line["name"], *(line["room"] + sep + line["name"] for sep in (" — ", " - ", " "))):
-            aliases[name.casefold()].add(line["itemId"])
-    ids = {line["itemId"] for line in lines}
+    ordinals = {}
+    for number, line in enumerate(lines, 1):
+        item, room, name = line["itemId"], line["room"], line["name"]
+        ordinals[str(number)] = item
+        aliases[name.casefold()].add(item)
+        for sep in (" — ", " - ", " "):
+            aliases[(room + sep + name).casefold()].add(item)
+    ids = set(ordinals.values())
     candidates = defaultdict(list)
     separate = []
     for excerpt in body.splitlines():
@@ -317,12 +323,14 @@ def _extract(body, lines):
             continue
         value = {"amountCents": cents, "excerpt": excerpt}
         key = label.strip().casefold()
-        if key in _SEPARATE or key in _TOTALS:
-            separate.append(dict(value, kind="tax" if key in _SEPARATE else "unallocated"))
+        tax = _TAX.fullmatch(key)
+        if tax or _TOTAL.fullmatch(key):
+            separate.append(dict(value, kind="tax" if tax else "unallocated"))
             continue
         if explicit := re.fullmatch(r"item\s+#?(.+)", label.strip(), re.I):
             item = explicit[1]
-            if item not in ids:
+            # A P3 list number may point at a different checklist item.
+            if item not in ids or ordinals.get(item, item) != item:
                 continue
         elif len(aliases[key]) == 1:
             item = next(iter(aliases[key]))
@@ -335,12 +343,15 @@ def _extract(body, lines):
 
 def analyze_estimate(db, thread_id, reply_id):
     """Read-only, explicitly requested proposals from one stored inbound message."""
-    thread = get_thread(db, thread_id)
-    for message in thread["messages"]:
-        if message["messageId"] == reply_id and message["direction"] == "inbound":
-            return {"threadId": thread_id, "replyId": reply_id, "revision": thread["revision"],
-                    **_extract(message["body"], thread["lines"])}
-    raise ReplyError("Reply not in thread", 404)
+    row = db.execute("""
+        SELECT body FROM mail_messages
+        WHERE thread_id = ? AND message_id = ? AND direction = 'inbound'
+    """, (thread_id, reply_id)).fetchone()
+    if not row:
+        raise ReplyError("Reply not in thread", 404)
+    thread = _order(db, thread_id)
+    return {"threadId": thread_id, "replyId": reply_id, "revision": thread["revision"],
+            **_extract(row[0], thread["lines"])}
 
 
 def _validate_edits(payload):
