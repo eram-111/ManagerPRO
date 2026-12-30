@@ -11,9 +11,12 @@ from uuid import uuid4
 
 
 URI_PREFIXES = ("file:", "http:", "https:", "content:", "data:", "blob:", "javascript:", "mailto:", "tel:")
-PHONE_CHARS_RE = re.compile(r"^\+?[\d\s\-().]+$")
-PHONE_DIGITS_RE = re.compile(r"^\+?\d{7,15}$")
-EMAIL_RE = re.compile(r"^[^@\s,;<>\"'\\/]+@[^@\s,;<>\"'\\/]+\.[^@\s,;<>\"'\\/]+$")
+PHONE_CHARS_RE = re.compile(r"^\+?[0-9\s\-().]+$", re.ASCII)
+PHONE_DIGITS_RE = re.compile(r"^\+?[0-9]{7,15}$", re.ASCII)
+EMAIL_LOCAL_BAD_CHARS = set(" \t\r\n\v\f,;<>\"'\\/@?:#%")
+EMAIL_DOMAIN_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$", re.ASCII)
+EMAIL_TLD_RE = re.compile(r"^[A-Za-z]{2,63}$", re.ASCII)
+PHONE_BAD_SEQ_RE = re.compile(r"(?:--|\.\.|\(\(|\)\)|\(\)|\+\s)", re.ASCII)
 
 CREATE_FIELDS = {"operationId", "contractorId", "name", "trade", "phone", "email"}
 UPDATE_FIELDS = {"operationId", "revision", "name", "trade", "phone", "email"}
@@ -33,9 +36,9 @@ CREATE TABLE IF NOT EXISTS contractors (
     email TEXT NOT NULL DEFAULT '',
     revision INTEGER NOT NULL CHECK (revision >= 1),
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-    created_at TEXT NOT NULL CHECK (length(created_at) = 20),
-    updated_at TEXT NOT NULL CHECK (length(updated_at) = 20),
-    deleted_at TEXT CHECK (deleted_at IS NULL OR length(deleted_at) = 20),
+    created_at TEXT NOT NULL CHECK (length(created_at) = 20 AND created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
+    updated_at TEXT NOT NULL CHECK (length(updated_at) = 20 AND updated_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
+    deleted_at TEXT CHECK (deleted_at IS NULL OR (length(deleted_at) = 20 AND deleted_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z')),
     CHECK (length(trim(phone)) > 0 OR length(trim(email)) > 0),
     CHECK ((active = 1 AND deleted_at IS NULL) OR (active = 0 AND deleted_at IS NOT NULL))
 );
@@ -49,7 +52,7 @@ CREATE TABLE IF NOT EXISTS contractor_operations (
     action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete')),
     request_hash TEXT NOT NULL CHECK (length(request_hash) = 64),
     response_json TEXT NOT NULL CHECK (length(trim(response_json)) > 0),
-    created_at TEXT NOT NULL CHECK (length(created_at) = 20),
+    created_at TEXT NOT NULL CHECK (length(created_at) = 20 AND created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'),
     FOREIGN KEY (contractor_id) REFERENCES contractors(contractor_id)
 );
 """
@@ -116,8 +119,8 @@ def _normalize_timestamp(value=None):
     if not isinstance(value, str):
         raise ContractorError("Timestamp must be an ISO-8601 UTC string")
     raw = value.strip()
-    if not raw or not (raw.endswith("Z") or raw.endswith("+00:00")):
-        raise ContractorError("Timestamp must use UTC (Z or +00:00)")
+    if not raw or "T" not in raw or not (raw.endswith("Z") or raw.endswith("+00:00")):
+        raise ContractorError("Timestamp must use ISO-8601 UTC format with T and Z/+00:00")
     try:
         parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError as exc:
@@ -144,16 +147,34 @@ def _clean_text(value, field, max_len, required=True):
     return cleaned
 
 
+def _has_balanced_phone_parens(value):
+    depth = 0
+    for ch in value:
+        if ch == "(":
+            depth += 1
+            if depth > 1:
+                return False
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
+
+
 def phone_to_tel_uri(phone):
-    """Return a tel: URI containing only the phone number, or None if invalid."""
+    """Return a tel: URI containing only ASCII phone digits and optional leading +, or None."""
     if not isinstance(phone, str):
         return None
     if _has_forbidden_chars(phone):
         return None
-    cleaned = phone.strip()
+    cleaned = phone.replace("\u00a0", " ").strip()
     if not cleaned or len(cleaned) > MAX_PHONE_LEN:
         return None
-    if not PHONE_CHARS_RE.match(cleaned):
+    if not PHONE_CHARS_RE.match(cleaned) or PHONE_BAD_SEQ_RE.search(cleaned):
+        return None
+    if cleaned[0] not in "+0123456789(" or cleaned[-1] not in "0123456789)":
+        return None
+    if not _has_balanced_phone_parens(cleaned):
         return None
     compact = re.sub(r"[\s\-().]", "", cleaned)
     if not PHONE_DIGITS_RE.match(compact):
@@ -178,6 +199,26 @@ def _clean_phone(value):
     return cleaned
 
 
+def _valid_email(cleaned):
+    if cleaned.lower().startswith("mailto:") or cleaned.count("@") != 1:
+        return False
+    local, domain = cleaned.split("@", 1)
+    if not local or not domain or len(local) > 64:
+        return False
+    if local[0] == "." or local[-1] == "." or ".." in local:
+        return False
+    if any(ch.isspace() or ch in EMAIL_LOCAL_BAD_CHARS for ch in local):
+        return False
+    if not domain.isascii():
+        return False
+    labels = domain.split(".")
+    if len(labels) < 2:
+        return False
+    if not all(EMAIL_DOMAIN_LABEL_RE.match(label) for label in labels):
+        return False
+    return bool(EMAIL_TLD_RE.match(labels[-1]))
+
+
 def _clean_email(value):
     if value is None:
         return ""
@@ -190,7 +231,7 @@ def _clean_email(value):
         return ""
     if len(cleaned) > MAX_EMAIL_LEN:
         raise ContractorError(f"email must be {MAX_EMAIL_LEN} characters or fewer")
-    if cleaned.lower().startswith("mailto:") or not EMAIL_RE.match(cleaned):
+    if not _valid_email(cleaned):
         raise ContractorError("email must be a valid email address")
     return cleaned
 
@@ -289,7 +330,10 @@ def _validate_payload_dict(payload, allowed_fields):
 
 
 def seed_from_demo(db: sqlite3.Connection, contractors=None, now=None):
-    """Copy starter contractors into the durable table without overwriting edits or deletes."""
+    """Copy starter contractors into the durable table without overwriting edits or deletes.
+
+    Requires demo table to be initialized first via server.seed.seed().
+    """
     timestamp = _normalize_timestamp(now)
     if contractors is None:
         row = db.execute("SELECT body FROM demo WHERE key = 'portfolio'").fetchone()
@@ -338,28 +382,25 @@ def list_contractors(db: sqlite3.Connection, query="", include_deleted=False, tr
         "SELECT contractor_id, name, trade, phone, email, revision, active, created_at, updated_at, deleted_at "
         "FROM contractors"
     )
-    clauses = []
-    params = []
     if not include_deleted:
-        clauses.append("active = 1")
-    trade_filter = trade.strip().lower() if trade is not None else ""
-    if trade_filter:
-        clauses.append("lower(trade) = ?")
-        params.append(trade_filter)
-    if clauses:
-        sql += " WHERE " + " AND ".join(clauses)
+        sql += " WHERE active = 1"
 
-    rows = db.execute(sql, params).fetchall()
-    words = query.lower().split()
+    rows = db.execute(sql).fetchall()
+    trade_filter = trade.strip().casefold() if trade is not None else ""
+    words = query.casefold().split()
     items = []
     for row in rows:
         item = _row_to_dict(row)
+        # Filter trade and search text in Python so Unicode case folding works
+        # (SQLite lower() only folds ASCII characters).
+        if trade_filter and item["trade"].casefold() != trade_filter:
+            continue
         if words:
-            haystack = " ".join((item["name"], item["trade"], item["phone"], item["email"])).lower()
+            haystack = " ".join((item["name"], item["trade"], item["phone"], item["email"])).casefold()
             if not all(word in haystack for word in words):
                 continue
         items.append(item)
-    items.sort(key=lambda item: (item["name"].lower(), item["trade"].lower(), item["contractorId"]))
+    items.sort(key=lambda item: (item["name"].casefold(), item["trade"].casefold(), item["contractorId"]))
     return items
 
 

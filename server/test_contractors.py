@@ -267,6 +267,11 @@ class ContractorTests(unittest.TestCase):
             "++14165550100",
             "+1 416 555 0100\n",
             "1234567890123456",
+            "+１２３４５６７",
+            "-416-555-0100-",
+            "((416)))555-0100",
+            "416...555...0100",
+            "+ 1 416 555 0100",
         ]
         for phone in bad_phones:
             self.assertIsNone(contractors.phone_to_tel_uri(phone), phone)
@@ -279,11 +284,21 @@ class ContractorTests(unittest.TestCase):
             {"operationId": "op-v5", "name": "Acme", "trade": "Plumbing", "email": "mailto:a@b.invalid"},
             {"operationId": "op-v6", "name": "Acme", "trade": "Plumbing", "email": "a@b.invalid,c@d.invalid"},
             {"operationId": "op-v7", "name": "Acme", "trade": "Plumbing", "email": "not-an-email"},
+            {"operationId": "op-v7b", "name": "Acme", "trade": "Plumbing", "email": "a@b.com?subject=hi"},
+            {"operationId": "op-v7c", "name": "Acme", "trade": "Plumbing", "email": "a@b.com#frag"},
+            {"operationId": "op-v7d", "name": "Acme", "trade": "Plumbing", "email": "a@b.com:80"},
+            {"operationId": "op-v7e", "name": "Acme", "trade": "Plumbing", "email": "a..b@c.invalid"},
+            {"operationId": "op-v7f", "name": "Acme", "trade": "Plumbing", "email": "a@b..invalid"},
+            {"operationId": "op-v7g", "name": "Acme", "trade": "Plumbing", "email": "a@-b.invalid"},
+            {"operationId": "op-v7h", "name": "Acme", "trade": "Plumbing", "email": "a@b.c"},
+            {"operationId": "op-v7i", "name": "Acme", "trade": "Plumbing", "email": "a@b.123"},
+            {"operationId": "op-v7j", "name": "Acme", "trade": "Plumbing", "email": "a%20b@c.invalid"},
             {"operationId": "bad/id", "name": "Acme", "trade": "Plumbing", "phone": "416-555-0100"},
             {"operationId": "op-v8", "contractorId": "tel:123", "name": "Acme", "trade": "Plumbing", "phone": "416-555-0100"},
             {"operationId": "op-v9", "name": "Acme\u202e", "trade": "Plumbing", "phone": "416-555-0100"},
             {"operationId": "op-v10", "name": "Acme", "trade": "Plumbing", "phone": "416-555-0100", "extra": 1},
             {"operationId": "op-v11", "name": "Acme", "trade": "Plumbing", "phone": 4165550100},
+            {"operationId": "op-v12", "name": "Acme", "trade": "Plumbing", "phone": "+１２３４５６７"},
         ]
         for payload in invalid_creates:
             with self.assertRaises(contractors.ContractorError, msg=str(payload)) as ctx:
@@ -303,6 +318,59 @@ class ContractorTests(unittest.TestCase):
             )
         self.assertEqual(ctx.exception.status, 422)
         self.assertEqual(contractors.get_contractor(self.db, created["contractorId"])["phone"], "416-555-0188")
+
+    def test_unicode_trade_filter_timestamp_checks_and_seed_atomicity(self):
+        # Unicode trade filtering matches both exact and lowercase forms.
+        uni = contractors.create_contractor(
+            self.db,
+            {
+                "operationId": "op-uni-trade",
+                "name": "Électrique René",
+                "trade": "Électricité",
+                "email": "rene+dispatch@example.invalid",
+            },
+            now="2026-12-29T15:00:00Z",
+        )
+        self.assertEqual([c["contractorId"] for c in contractors.list_contractors(self.db, trade="Électricité")], [uni["contractorId"]])
+        self.assertEqual([c["contractorId"] for c in contractors.list_contractors(self.db, trade="électricité")], [uni["contractorId"]])
+
+        # Space-separated timestamp is rejected; SQLite CHECK blocks non-ISO timestamps directly.
+        with self.assertRaises(contractors.ContractorError) as ctx:
+            contractors.create_contractor(
+                self.db,
+                {"operationId": "op-bad-ts", "name": "Ts Co", "trade": "Plumbing", "phone": "416-555-0100"},
+                now="2026-12-29 10:00:00Z",
+            )
+        self.assertEqual(ctx.exception.status, 422)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO contractors VALUES "
+                "('raw-ts','N','T','416-555-0100','',1,1,'not-a-timestamp-1234','not-a-timestamp-1234',NULL)"
+            )
+
+        # Invalid seed entry fails atomically without partial writes.
+        before_count = len(contractors.list_contractors(self.db))
+        with self.assertRaises(contractors.ContractorError):
+            contractors.seed_from_demo(
+                self.db,
+                contractors=[
+                    {"contractorId": "S-ok", "name": "Valid Co", "trade": "Plumbing", "phone": "416-555-0111", "email": ""},
+                    {"contractorId": "S-bad", "name": "Bad Co", "trade": "Plumbing", "phone": "123", "email": ""},
+                ],
+            )
+        self.assertEqual(len(contractors.list_contractors(self.db)), before_count)
+
+        # Delete rejects bool revision and extra contractorId fields.
+        with self.assertRaises(contractors.ContractorError) as ctx:
+            contractors.delete_contractor(self.db, uni["contractorId"], {"operationId": "op-d-bool", "revision": True})
+        self.assertEqual(ctx.exception.status, 422)
+        with self.assertRaises(contractors.ContractorError) as ctx:
+            contractors.delete_contractor(
+                self.db,
+                uni["contractorId"],
+                {"operationId": "op-d-extra", "revision": 1, "contractorId": uni["contractorId"]},
+            )
+        self.assertEqual(ctx.exception.status, 422)
 
     def test_foreign_keys_pragma_restored_across_connection_modes(self):
         for label, kwargs in [

@@ -1,8 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   FlatList,
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -56,21 +58,81 @@ export type ContractorsProps = {
   onDial?: (contractor: Contractor, telUri: string) => Promise<boolean> | boolean;
 };
 
-const PHONE_CHARS = /^\+?[\d\s\-().]+$/;
-const PHONE_DIGITS = /^\+?\d{7,15}$/;
-const EMAIL_SHAPE = /^[^@\s,;<>\"'\\/]+@[^@\s,;<>\"'\\/]+\.[^@\s,;<>\"'\\/]+$/;
-const FORBIDDEN_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
+const PHONE_CHARS = /^\+?[0-9 \-().]+$/;
+const PHONE_DIGITS = /^\+?[0-9]{7,15}$/;
+const PHONE_BAD_SEQ = /(?:--|\.\.|\(\(|\)\)|\(\)|\+ )/;
+const EMAIL_LOCAL_BAD_CHARS = /[\s,;<>\"'\\/@?:#%]/;
+const EMAIL_DOMAIN_LABEL = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const EMAIL_TLD = /^[A-Za-z]{2,63}$/;
+const FORBIDDEN_CTRL_FMT = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
 
 const EMPTY_INPUT: ContractorInput = { name: '', trade: '', phone: '', email: '' };
+let idSequence = 0;
+
+function randomSuffix(): string {
+  const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (arr: Uint32Array) => Uint32Array } }).crypto;
+  if (cryptoObj?.getRandomValues) {
+    const bytes = new Uint32Array(2);
+    cryptoObj.getRandomValues(bytes);
+    return Array.from(bytes, n => n.toString(36)).join('').slice(0, 10);
+  }
+  return Math.random().toString(36).slice(2, 10);
+}
 
 function makeOperationId(): string {
-  const random = Math.random().toString(36).slice(2, 10);
-  return `op-ctr-${Date.now().toString(36)}-${random}`;
+  idSequence += 1;
+  return `op-ctr-${Date.now().toString(36)}-${idSequence.toString(36)}-${randomSuffix()}`;
 }
 
 function makeContractorId(): string {
-  const random = Math.random().toString(36).slice(2, 10);
-  return `ctr-${Date.now().toString(36)}-${random}`;
+  idSequence += 1;
+  return `ctr-${Date.now().toString(36)}-${idSequence.toString(36)}-${randomSuffix()}`;
+}
+
+function hasForbiddenChars(value: string): boolean {
+  if (FORBIDDEN_CTRL_FMT.test(value)) return true;
+  // Reject lone UTF-16 surrogates while still allowing valid surrogate-pair emoji.
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasBalancedPhoneParens(value: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i];
+    if (ch === '(') {
+      depth += 1;
+      if (depth > 1) return false;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+function isValidEmail(cleaned: string): boolean {
+  if (cleaned.length > 254 || cleaned.toLowerCase().startsWith('mailto:')) return false;
+  const parts = cleaned.split('@');
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (!local || !domain || local.length > 64) return false;
+  if (local.startsWith('.') || local.endsWith('.') || local.includes('..')) return false;
+  if (EMAIL_LOCAL_BAD_CHARS.test(local)) return false;
+  if (!/^[\x00-\x7f]+$/.test(domain)) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  if (!labels.every(label => EMAIL_DOMAIN_LABEL.test(label))) return false;
+  return EMAIL_TLD.test(labels[labels.length - 1]);
 }
 
 function collapseSpaces(value: string): string {
@@ -78,11 +140,15 @@ function collapseSpaces(value: string): string {
 }
 
 export function buildTelUri(phone: string): string | null {
-  if (FORBIDDEN_CHARS.test(phone)) return null;
-  const trimmed = phone.trim();
+  if (hasForbiddenChars(phone)) return null;
+  const trimmed = phone.replace(/\u00a0/g, ' ').trim();
   if (!trimmed || trimmed.length > 40) return null;
-  if (!PHONE_CHARS.test(trimmed)) return null;
-  const compact = trimmed.replace(/[\s\-().]/g, '');
+  if (!PHONE_CHARS.test(trimmed) || PHONE_BAD_SEQ.test(trimmed)) return null;
+  if (!'+0123456789('.includes(trimmed[0]) || !'0123456789)'.includes(trimmed[trimmed.length - 1])) {
+    return null;
+  }
+  if (!hasBalancedPhoneParens(trimmed)) return null;
+  const compact = trimmed.replace(/[ \-().]/g, '');
   if (!PHONE_DIGITS.test(compact)) return null;
   return `tel:${compact}`;
 }
@@ -102,7 +168,7 @@ export function validateContractorInput(input: ContractorInput): ContractorError
 
   if (!cleaned.name) {
     errors.name = 'Company name is required.';
-  } else if (FORBIDDEN_CHARS.test(input.name)) {
+  } else if (hasForbiddenChars(input.name)) {
     errors.name = 'Company name contains unsupported characters.';
   } else if (cleaned.name.length > 120) {
     errors.name = 'Company name must be 120 characters or fewer.';
@@ -110,25 +176,20 @@ export function validateContractorInput(input: ContractorInput): ContractorError
 
   if (!cleaned.trade) {
     errors.trade = 'Trade is required.';
-  } else if (FORBIDDEN_CHARS.test(input.trade)) {
+  } else if (hasForbiddenChars(input.trade)) {
     errors.trade = 'Trade contains unsupported characters.';
   } else if (cleaned.trade.length > 80) {
     errors.trade = 'Trade must be 80 characters or fewer.';
   }
 
   if (cleaned.phone) {
-    if (FORBIDDEN_CHARS.test(input.phone) || !buildTelUri(cleaned.phone)) {
+    if (hasForbiddenChars(input.phone) || !buildTelUri(input.phone)) {
       errors.phone = 'Enter a valid phone number (7–15 digits, optional leading +).';
     }
   }
 
   if (cleaned.email) {
-    if (
-      FORBIDDEN_CHARS.test(input.email) ||
-      cleaned.email.length > 254 ||
-      cleaned.email.toLowerCase().startsWith('mailto:') ||
-      !EMAIL_SHAPE.test(cleaned.email)
-    ) {
+    if (hasForbiddenChars(input.email) || !isValidEmail(cleaned.email)) {
       errors.email = 'Enter a valid email address.';
     }
   }
@@ -160,14 +221,19 @@ export function filterContractors(contractors: Contractor[], query: string): Con
 }
 
 async function openSystemDialer(telUri: string): Promise<boolean> {
-  const supported = await Linking.canOpenURL(telUri);
-  if (!supported) return false;
-  await Linking.openURL(telUri);
-  return true;
+  // Call openURL directly instead of canOpenURL so iOS/Android 11+ visibility
+  // restrictions (LSApplicationQueriesSchemes / <queries>) do not hide an
+  // available phone dialer.
+  try {
+    await Linking.openURL(telUri);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function formatContactLine(item: Contractor): string {
-  return [item.phone, item.email].filter(Boolean).join(' · ');
+  return [item.phone.trim(), item.email.trim()].filter(Boolean).join(' · ');
 }
 
 export default function Contractors({
@@ -200,11 +266,18 @@ export default function Contractors({
   const [actionError, setActionError] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [dialing, setDialing] = useState(false);
 
   const pendingSaveOpRef = useRef<{ signature: string; id: string } | null>(null);
   const pendingDeleteOpRef = useRef<{ contractorId: string; id: string } | null>(null);
+  const savingLockRef = useRef(false);
+  const deletingLockRef = useRef(false);
+  const dialingLockRef = useRef(false);
 
   const isControlledMutations = Boolean(onCreate || onUpdate || onDelete);
+  const canCreate = !isControlledMutations || Boolean(onCreate);
+  const canUpdate = !isControlledMutations || Boolean(onUpdate);
+  const canDelete = !isControlledMutations || Boolean(onDelete);
   const sourceList = isControlledMutations ? contractors : (localRecords ?? contractors);
   const query = controlledQuery ?? internalQuery;
   const setQuery = (next: string) => {
@@ -215,15 +288,18 @@ export default function Contractors({
   const visible = useMemo(() => filterContractors(sourceList, query), [sourceList, query]);
 
   const openAddForm = () => {
+    if (!canCreate) return;
     setEditing(null);
     setForm(EMPTY_INPUT);
     setFieldErrors({});
     setFormError('');
+    setActionError('');
     pendingSaveOpRef.current = null;
     setFormVisible(true);
   };
 
   const openEditForm = (item: Contractor) => {
+    if (!canUpdate) return;
     setSelected(null);
     setEditing(item);
     setForm({
@@ -234,12 +310,13 @@ export default function Contractors({
     });
     setFieldErrors({});
     setFormError('');
+    setActionError('');
     pendingSaveOpRef.current = null;
     setFormVisible(true);
   };
 
   const closeForm = () => {
-    if (saving) return;
+    if (savingLockRef.current || saving) return;
     setFormVisible(false);
     setEditing(null);
     setFieldErrors({});
@@ -260,7 +337,7 @@ export default function Contractors({
   };
 
   const saveForm = async () => {
-    if (saving) return;
+    if (savingLockRef.current) return;
     const errors = validateContractorInput(form);
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
@@ -275,6 +352,7 @@ export default function Contractors({
         : makeOperationId();
     pendingSaveOpRef.current = { signature, id: operationId };
 
+    savingLockRef.current = true;
     setSaving(true);
     setFormError('');
     try {
@@ -318,32 +396,38 @@ export default function Contractors({
         setSelected(saved);
       }
     } catch (error) {
-      setFormError(
+      const message =
         error instanceof Error && error.message
           ? error.message
-          : 'Could not save contractor. Your changes are still here.',
-      );
+          : 'Could not save contractor. Your changes are still here.';
+      const conflictHint = /revision|conflict/i.test(message)
+        ? ' Close and reopen after refreshing to get the latest details.'
+        : '';
+      setFormError(message + conflictHint);
     } finally {
+      savingLockRef.current = false;
       setSaving(false);
     }
   };
 
   const requestDelete = (item: Contractor) => {
+    if (!canDelete) return;
     setDeleteError('');
+    setActionError('');
     setSelected(null);
     pendingDeleteOpRef.current = null;
     setConfirmDelete(item);
   };
 
   const cancelDelete = () => {
-    if (deleting) return;
+    if (deletingLockRef.current || deleting) return;
     setConfirmDelete(null);
     setDeleteError('');
     pendingDeleteOpRef.current = null;
   };
 
   const performDelete = async () => {
-    if (!confirmDelete || deleting) return;
+    if (!confirmDelete || deletingLockRef.current) return;
     const target = confirmDelete;
     const operationId =
       pendingDeleteOpRef.current?.contractorId === target.contractorId
@@ -351,6 +435,7 @@ export default function Contractors({
         : makeOperationId();
     pendingDeleteOpRef.current = { contractorId: target.contractorId, id: operationId };
 
+    deletingLockRef.current = true;
     setDeleting(true);
     setDeleteError('');
     try {
@@ -374,17 +459,21 @@ export default function Contractors({
           : 'Could not remove contractor. Nothing was changed.',
       );
     } finally {
+      deletingLockRef.current = false;
       setDeleting(false);
     }
   };
 
   const handleCall = async (item: Contractor) => {
+    if (dialingLockRef.current) return;
     setActionError('');
     const telUri = buildTelUri(item.phone);
     if (!telUri) {
       setActionError('No valid phone number is saved for this contractor.');
       return;
     }
+    dialingLockRef.current = true;
+    setDialing(true);
     try {
       const opened = onDial ? await onDial(item, telUri) : await openSystemDialer(telUri);
       if (!opened) {
@@ -393,17 +482,21 @@ export default function Contractors({
       }
       onDialOpened?.(item, telUri);
       setStatusNotice(
-        `Opened the dialer for ${item.name} (${item.phone}). Opening the dialer does not prove or record contact.`,
+        `Opened the dialer for ${item.name} (${item.phone.trim()}). Opening the dialer does not prove or record contact.`,
       );
       setSelected(null);
     } catch {
       setActionError('Could not open the phone dialer. No contact was recorded.');
+    } finally {
+      dialingLockRef.current = false;
+      setDialing(false);
     }
   };
 
   const handleEmail = (item: Contractor) => {
     setActionError('');
-    if (!item.email) {
+    const email = item.email.trim();
+    if (!email) {
       setActionError('No email address is saved for this contractor.');
       return;
     }
@@ -413,7 +506,7 @@ export default function Contractors({
       return;
     }
     setStatusNotice(
-      `Email drafting for ${item.name} (${item.email}) opens once the email screen is connected. No message was sent.`,
+      `Email drafting for ${item.name} (${email}) opens once the email screen is connected. No message was sent.`,
     );
     setSelected(null);
   };
@@ -429,6 +522,8 @@ export default function Contractors({
         : matchedSelected
       : selected
     : null;
+  const selectedPhone = activeSelected ? activeSelected.phone.trim() : '';
+  const selectedEmail = activeSelected ? activeSelected.email.trim() : '';
   const selectedTelUri = activeSelected ? buildTelUri(activeSelected.phone) : null;
   const closeSelected = () => {
     setSelected(null);
@@ -575,14 +670,16 @@ export default function Contractors({
         )}
       />
 
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Add contractor"
-        onPress={openAddForm}
-        style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
-      >
-        <Feather name="plus" size={26} color="white" />
-      </Pressable>
+      {canCreate && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add contractor"
+          onPress={openAddForm}
+          style={({ pressed }) => [styles.fab, pressed && styles.fabPressed]}
+        >
+          <Feather name="plus" size={26} color="white" />
+        </Pressable>
+      )}
 
       <Modal
         visible={Boolean(activeSelected)}
@@ -591,6 +688,12 @@ export default function Contractors({
         onRequestClose={closeSelected}
       >
         <View style={styles.backdrop}>
+          <Pressable
+            style={styles.backdropDismiss}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss contractor details"
+            onPress={closeSelected}
+          />
           <View style={styles.sheet}>
             {activeSelected && (
               <>
@@ -608,9 +711,9 @@ export default function Contractors({
                 <Text style={ui.title}>{activeSelected.name}</Text>
                 <View style={styles.detailGroup}>
                   <Text style={ui.caption}>Phone</Text>
-                  <Text style={ui.body}>{activeSelected.phone || 'Not provided'}</Text>
+                  <Text style={ui.body}>{selectedPhone || 'Not provided'}</Text>
                   <Text style={[ui.caption, { marginTop: 8 }]}>Email</Text>
-                  <Text style={ui.body}>{activeSelected.email || 'Not provided'}</Text>
+                  <Text style={ui.body}>{selectedEmail || 'Not provided'}</Text>
                 </View>
 
                 {!!actionError && (
@@ -624,21 +727,21 @@ export default function Contractors({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Call ${activeSelected.name}`}
-                    accessibilityState={{ disabled: !selectedTelUri }}
-                    disabled={!selectedTelUri}
+                    accessibilityState={{ disabled: !selectedTelUri || dialing }}
+                    disabled={!selectedTelUri || dialing}
                     onPress={() => handleCall(activeSelected)}
-                    style={[styles.primaryButton, !selectedTelUri && styles.buttonDisabled]}
+                    style={[styles.primaryButton, (!selectedTelUri || dialing) && styles.buttonDisabled]}
                   >
                     <Feather name="phone" size={18} color="white" />
-                    <Text style={styles.primaryButtonText}>Call</Text>
+                    <Text style={styles.primaryButtonText}>{dialing ? 'Opening…' : 'Call'}</Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Email ${activeSelected.name}`}
-                    accessibilityState={{ disabled: !activeSelected.email }}
-                    disabled={!activeSelected.email}
+                    accessibilityState={{ disabled: !selectedEmail }}
+                    disabled={!selectedEmail}
                     onPress={() => handleEmail(activeSelected)}
-                    style={[styles.secondaryButton, !activeSelected.email && styles.buttonDisabled]}
+                    style={[styles.secondaryButton, !selectedEmail && styles.buttonDisabled]}
                   >
                     <Feather name="mail" size={18} color={teal} />
                     <Text style={styles.secondaryButtonText}>Email</Text>
@@ -648,26 +751,32 @@ export default function Contractors({
                   Call opens the phone dialer with the number only. It does not record contact.
                 </Text>
 
-                <View style={styles.manageRow}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Edit ${activeSelected.name}`}
-                    onPress={() => openEditForm(activeSelected)}
-                    style={styles.linkButton}
-                  >
-                    <Feather name="edit-2" size={16} color={teal} />
-                    <Text style={[ui.body, { color: teal, fontWeight: '600' }]}>Edit</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Delete ${activeSelected.name}`}
-                    onPress={() => requestDelete(activeSelected)}
-                    style={styles.linkButton}
-                  >
-                    <Feather name="trash-2" size={16} color="#9e2f24" />
-                    <Text style={[ui.body, { color: '#9e2f24', fontWeight: '600' }]}>Delete</Text>
-                  </Pressable>
-                </View>
+                {(canUpdate || canDelete) && (
+                  <View style={styles.manageRow}>
+                    {canUpdate && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Edit ${activeSelected.name}`}
+                        onPress={() => openEditForm(activeSelected)}
+                        style={styles.linkButton}
+                      >
+                        <Feather name="edit-2" size={16} color={teal} />
+                        <Text style={[ui.body, { color: teal, fontWeight: '600' }]}>Edit</Text>
+                      </Pressable>
+                    )}
+                    {canDelete && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Delete ${activeSelected.name}`}
+                        onPress={() => requestDelete(activeSelected)}
+                        style={styles.linkButton}
+                      >
+                        <Feather name="trash-2" size={16} color="#9e2f24" />
+                        <Text style={[ui.body, { color: '#9e2f24', fontWeight: '600' }]}>Delete</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                )}
               </>
             )}
           </View>
@@ -680,9 +789,20 @@ export default function Contractors({
         animationType="slide"
         onRequestClose={closeForm}
       >
-        <View style={styles.backdrop}>
-          <View style={styles.sheet}>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.formScroll}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}
+          style={styles.keyboardWrap}
+        >
+          <View style={styles.backdrop}>
+            <Pressable
+              style={styles.backdropDismiss}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss contractor form"
+              onPress={closeForm}
+              disabled={saving}
+            />
+            <View style={styles.sheet}>
+              <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.formScroll}>
               <View style={ui.between}>
                 <Text style={ui.heading}>{editing ? 'Edit contractor' : 'Add contractor'}</Text>
                 <Pressable
@@ -785,6 +905,7 @@ export default function Contractors({
             </ScrollView>
           </View>
         </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       <Modal
@@ -794,6 +915,13 @@ export default function Contractors({
         onRequestClose={cancelDelete}
       >
         <View style={styles.backdrop}>
+          <Pressable
+            style={styles.backdropDismiss}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss remove confirmation"
+            onPress={cancelDelete}
+            disabled={deleting}
+          />
           <View style={styles.sheet}>
             {confirmDelete && (
               <>
@@ -905,11 +1033,15 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   fabPressed: { backgroundColor: '#005143' },
+  keyboardWrap: { flex: 1 },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(20, 47, 48, 0.45)',
     justifyContent: 'flex-end',
     alignItems: 'center',
+  },
+  backdropDismiss: {
+    ...StyleSheet.absoluteFillObject,
   },
   sheet: {
     width: '100%',
