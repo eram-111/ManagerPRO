@@ -9,13 +9,17 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "tsc work.test.ts --outDir .expo/tests --module commonjs --target es2022 --resolveJsonModule --esModuleInterop --skipLibCheck && node .expo/tests/mobile/work.test.js"
+    "test": "tsc work.test.ts drafts.test.ts media.test.ts review.test.ts --outDir .expo/tests --module commonjs --target es2022 --resolveJsonModule --esModuleInterop --skipLibCheck && node .expo/tests/mobile/work.test.js && node .expo/tests/mobile/drafts.test.js && node .expo/tests/mobile/media.test.js && node .expo/tests/mobile/review.test.js"
   },
   "dependencies": {
     "@expo/metro-runtime": "6.1.2",
     "@expo/vector-icons": "15.0.2",
     "expo": "54.0.13",
+    "expo-crypto": "15.0.7",
+    "expo-file-system": "19.0.17",
     "expo-font": "14.0.9",
+    "expo-image-picker": "17.0.8",
+    "expo-modules-core": "3.0.21",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-native": "0.81.4",
