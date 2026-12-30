@@ -288,6 +288,7 @@ export default function Inbox({
       <View style={styles.modeTrack} accessibilityRole="tablist" accessibilityLabel="Reply view mode">
         <Pressable
           accessibilityRole="tab"
+          accessibilityLabel="By property"
           accessibilityState={{ selected: replyControls.mode === 'property' }}
           onPress={() => replyControls.setMode('property')}
           style={[styles.modeBtn, replyControls.mode === 'property' && styles.modeBtnActive]}
@@ -299,6 +300,7 @@ export default function Inbox({
         </Pressable>
         <Pressable
           accessibilityRole="tab"
+          accessibilityLabel="All messages"
           accessibilityState={{ selected: replyControls.mode === 'all' }}
           onPress={() => replyControls.setMode('all')}
           style={[styles.modeBtn, replyControls.mode === 'all' && styles.modeBtnActive]}

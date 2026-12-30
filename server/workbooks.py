@@ -19,7 +19,7 @@ import sqlite3
 from typing import Any
 from unicodedata import category
 from xml.etree import ElementTree as ET
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -1369,9 +1369,21 @@ def _save_workbook_bytes(wb: Workbook, *, title: str, timestamp: str, timestamp_
     wb.properties.lastModifiedBy = "Inspection app"
     wb.properties.created = stamp
     wb.properties.modified = stamp
-    buffer = io.BytesIO()
-    wb.save(buffer)
-    return buffer.getvalue()
+    raw_buffer = io.BytesIO()
+    wb.save(raw_buffer)
+    raw_buffer.seek(0)
+    # Normalize ZIP member timestamps from wall-clock localtime to the
+    # workbook's UTC stamp so retries and self-heal produce identical bytes.
+    zip_year = min(max(stamp.year, 1980), 2107)
+    zip_time = (zip_year, stamp.month, stamp.day, stamp.hour, stamp.minute, stamp.second - (stamp.second % 2))
+    out_buffer = io.BytesIO()
+    with ZipFile(raw_buffer, "r") as src, ZipFile(out_buffer, "w") as dst:
+        for member in src.infolist():
+            fixed = ZipInfo(filename=member.filename, date_time=zip_time)
+            fixed.compress_type = member.compress_type
+            fixed.external_attr = member.external_attr
+            dst.writestr(fixed, src.read(member.filename))
+    return out_buffer.getvalue()
 
 
 def _validate_snapshot(snapshot: Mapping[str, Any]) -> dict[str, Any]:

@@ -667,12 +667,17 @@ function InspectionFlow({ app, unit, initial, exit, contact }: {
       <Text style={styles.barChipText}>Retry local save</Text>
     </Pressable>}
     {draft.step === 'review' && <>
-      {moveOut && <Pressable accessibilityRole="button"
-        disabled={!online || saving || !draft.observations.every(o => o.state === 'rated')}
-        style={[styles.barChip, (!online || saving || !draft.observations.every(o => o.state === 'rated')) && { opacity: 0.45 }]}
-        onPress={() => run(async () => { await flush(current.current, true); await refreshEvidence(); setPage('report'); })}>
-        <Text style={styles.barChipText}>Report</Text>
-      </Pressable>}
+      {moveOut && (() => {
+        const reportDisabled = !online || saving || !draft.observations.every(o => o.state === 'rated');
+        return <Pressable accessibilityRole="button"
+          accessibilityLabel="Report"
+          accessibilityState={{ disabled: reportDisabled }}
+          disabled={reportDisabled}
+          style={[styles.barChip, reportDisabled && { opacity: 0.45 }]}
+          onPress={() => run(async () => { await flush(current.current, true); await refreshEvidence(); setPage('report'); })}>
+          <Text style={styles.barChipText}>Report</Text>
+        </Pressable>;
+      })()}
       {!draft.skippedAI && <Pressable accessibilityRole="button" style={styles.barChip}
         onPress={() => { void refreshEvidence(); setRoom(draft.room ?? rooms[0]); setPage('room'); }}>
         <Text style={styles.barChipText}>Room AI</Text>

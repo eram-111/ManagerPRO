@@ -356,13 +356,13 @@ export default function Repairs({
           accessibilityLabel="Back"
           accessibilityState={{ disabled: submitting }}
           disabled={submitting}
-          style={[ui.row, styles.headerLink]}
+          style={[ui.row, styles.headerLink, { flexShrink: 0 }]}
           onPress={onBack}
         >
           <Feather name="arrow-left" size={18} color={submitting ? muted : teal} />
-          <Text style={[styles.linkText, submitting && { color: muted }]}>Back</Text>
+          <Text style={[styles.linkText, submitting && { color: muted }]} numberOfLines={1}>Back</Text>
         </Pressable>
-        <View style={ui.row}>
+        <View style={[ui.row, styles.headerRight]}>
           <View
             accessibilityLabel={statusLabel}
             style={[styles.statusPill, !online && styles.statusPillOffline]}
@@ -378,10 +378,10 @@ export default function Repairs({
               accessibilityLabel="Save draft"
               accessibilityState={{ disabled: submitting }}
               disabled={submitting}
-              style={styles.headerLink}
+              style={[styles.headerLink, { flexShrink: 0 }]}
               onPress={onSaveDraft}
             >
-              <Text style={[styles.linkText, submitting && { color: muted }]}>Save draft</Text>
+              <Text style={[styles.linkText, submitting && { color: muted }]} numberOfLines={1}>Save draft</Text>
             </Pressable>
           )}
         </View>
@@ -624,10 +624,11 @@ export default function Repairs({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f6f8f6' },
   headerLink: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  headerRight: { flex: 1, justifyContent: 'flex-end', flexShrink: 1, minWidth: 0, gap: 6 },
   linkText: { color: teal, fontSize: 15, fontWeight: '600' },
   white: { color: 'white', textAlign: 'center' },
   statusPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
+    flexDirection: 'row', alignItems: 'center', gap: 5, flexShrink: 1, minWidth: 0,
     backgroundColor: '#eaf4ef', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 5,
     maxWidth: 220,
   },

@@ -769,6 +769,27 @@ class WorkbookTests(unittest.TestCase):
         m_rows = _sheet_values(dec_bytes, "Inspections")[1:]
         self.assertEqual([r[1] for r in m_rows], ["i-dec-early", "i-dec"])
 
+    def test_workbook_bytes_are_deterministic_across_clock_ticks(self):
+        import time
+        from unittest.mock import patch
+
+        snap = _sample_snapshot()
+        snap["completedAt"] = "2026-12-15T14:30:00Z"
+        t1 = time.struct_time((2026, 12, 30, 3, 10, 0, 2, 364, 0))
+        t2 = time.struct_time((2026, 12, 30, 3, 10, 4, 2, 364, 0))
+        with patch("zipfile.time.localtime", return_value=t1):
+            first = workbooks.build_completion_workbook_bytes(snap)
+            monthly_first = workbooks.build_monthly_rollup_bytes(
+                "2026-12", [snap], generated_at="2026-12-15T15:00:00Z"
+            )
+        with patch("zipfile.time.localtime", return_value=t2):
+            second = workbooks.build_completion_workbook_bytes(snap)
+            monthly_second = workbooks.build_monthly_rollup_bytes(
+                "2026-12", [snap], generated_at="2026-12-15T15:00:00Z"
+            )
+        self.assertEqual(first, second)
+        self.assertEqual(monthly_first, monthly_second)
+
 
 if __name__ == "__main__":
     unittest.main()
