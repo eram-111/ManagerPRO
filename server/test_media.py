@@ -152,6 +152,7 @@ class MediaStoreTests(unittest.TestCase):
     def test_all_supported_photo_and_voice_formats(self):
         cases = [
             ("fmt-jpg", fake_jpeg(), "image/jpg", "image/jpeg", "photo"),
+            ("fmt-jpg-nul", fake_jpeg(b"padded") + b"\x00\x00", "image/jpeg", "image/jpeg", "photo"),
             ("fmt-png", fake_png(), "image/png", "image/png", "photo"),
             ("fmt-webp", fake_webp(), "image/webp", "image/webp", "photo"),
             ("fmt-heic", fake_ftyp(b"heic"), "image/heic", "image/heic", "photo"),
@@ -359,6 +360,12 @@ class MediaStoreTests(unittest.TestCase):
             storage_root=self.root,
         )
         link_media(self.db, "p-undated", inspection_id="out-demo", item_id="4", observation_date="2026-12-18")
+        # Repeating link_media with omitted observation_date is an idempotent no-op.
+        noop = link_media(self.db, "p-undated", inspection_id="out-demo", item_id="4")
+        self.assertEqual(noop["itemIds"], ["4"])
+        with self.assertRaises(MediaError) as ctx:
+            link_media(self.db, "p-undated", inspection_id="out-demo", item_id="4", observation_date="2026-12-19")
+        self.assertEqual(ctx.exception.status, 409)
         dec18 = list_media(self.db, inspection_id="out-demo", observation_date="2026-12-18")
         self.assertEqual([r["mediaId"] for r in dec18], ["p-undated"])
 
@@ -434,13 +441,16 @@ class MediaStoreTests(unittest.TestCase):
         bad_payloads = [
             (b"<svg></svg>", "image/svg+xml"),
             (b"<script>alert(1)</script>", "image/jpeg"),
+            (b"\xff\xd8\xff\xd9", "image/jpeg"),
             (fake_png(), "image/jpeg"),
             (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + b"\x00\x00\x00\x00IEND\xaeB`\x82", "image/png"),
+            (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + b"\x00" * 17 + b"\x00\x00\x00\x00IEND\xaeB`\x82", "image/png"),
             (b"RIFF\x04\x00\x00\x00WEBP", "image/webp"),
             (fake_jpeg()[:-2], "image/jpeg"),
             (fake_jpeg(), "audio/mp4"),
             (fake_ftyp(b"heic"), "audio/mp4"),
             (fake_ftyp(b"isom", b"heic"), "audio/mp4"),
+            (b"ID3\x03\x00\x00\x00\x00\x00\x00", "audio/mpeg"),
             (b"ID3<script>alert(1)</script>", "audio/mpeg"),
             (b"not-a-wav-file-at-all", "audio/wav"),
         ]
@@ -465,6 +475,8 @@ class MediaStoreTests(unittest.TestCase):
             "a\u00a0b",
             "a\nb",
             "a\x00b",
+            "a\u200bb",
+            "a\u202eb",
             ".",
             "..",
             "dir/file",
@@ -472,6 +484,9 @@ class MediaStoreTests(unittest.TestCase):
             "data:abc",
             "blob:abc",
             "javascript:x",
+            "mailto:a",
+            "tel:123",
+            "a\ud800b",
             "file:///tmp/x.jpg",
             "https://example.invalid/x.jpg",
             "ftp://example.invalid/x.jpg",
@@ -590,6 +605,26 @@ class MediaStoreTests(unittest.TestCase):
         with self.assertRaises(MediaError) as ctx:
             retrieve_media(self.db, "int-1", storage_root=self.root)
         self.assertEqual(ctx.exception.status, 500)
+
+        # Symlinked `.tmp` directory is rejected before chmod or temp write.
+        tmp_dir = self.root / ".tmp"
+        outside_tmp = Path(self.folder.name) / "outside_tmp"
+        outside_tmp.mkdir(mode=0o755)
+        shutil.rmtree(tmp_dir)
+        os.symlink(outside_tmp, tmp_dir)
+        with self.assertRaises(MediaError) as ctx:
+            store_media(
+                self.db,
+                "tmp-symlink-test",
+                photo,
+                content_type="image/jpeg",
+                owner=self.owner_in,
+                checksum=digest(photo),
+                storage_root=self.root,
+            )
+        self.assertEqual(ctx.exception.status, 500)
+        self.assertEqual(list(outside_tmp.iterdir()), [])
+        self.assertEqual(outside_tmp.stat().st_mode & 0o777, 0o755)
 
     def test_db_failure_cleans_up_new_object_file(self):
         photo = fake_jpeg(b"rollback")

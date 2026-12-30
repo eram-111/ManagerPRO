@@ -18,6 +18,7 @@ import sqlite3
 import struct
 import tempfile
 from typing import Any
+import unicodedata
 
 DEFAULT_STORAGE_ROOT = Path(__file__).resolve().parent / "runtime" / "media"
 DEFAULT_MAX_PHOTO_BYTES = 15 * 1024 * 1024
@@ -56,7 +57,7 @@ CREATE INDEX IF NOT EXISTS idx_media_links_item
     ON media_links (inspection_id, item_id);
 """
 
-_URI_PREFIXES = ("data:", "blob:", "javascript:", "file:", "http:", "https:", "content:")
+_URI_PREFIXES = ("file:", "http:", "https:", "content:", "data:", "blob:", "javascript:", "mailto:", "tel:")
 _HEX_CHARS = frozenset("0123456789abcdef")
 
 _CONTENT_TYPE_ALIASES = {
@@ -141,9 +142,9 @@ def _write_transaction(db: sqlite3.Connection):
 def _validate_opaque_id(value: Any, *, field: str, media_id: str | None = None) -> str:
     if not isinstance(value, str) or not value:
         raise MediaError(f"{field} must be a non-empty string", status=422, media_id=media_id, field=field)
-    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value):
+    if any(ch.isspace() or unicodedata.category(ch) in ("Cc", "Cf", "Cs") for ch in value):
         raise MediaError(
-            f"{field} cannot contain whitespace or control characters",
+            f"{field} cannot contain whitespace, control, or invisible format characters",
             status=422,
             media_id=media_id,
             field=field,
@@ -312,15 +313,18 @@ def _extract_ftyp_brands(data: bytes) -> tuple[bytes, set[bytes]] | None:
 def _bytes_match_content_type(data: bytes, content_type: str) -> bool:
     size = len(data)
     if content_type == "image/jpeg":
-        return size >= 4 and data[:3] == b"\xff\xd8\xff" and data.endswith(b"\xff\xd9")
+        return size >= 12 and data[:3] == b"\xff\xd8\xff" and data.rstrip(b"\x00").endswith(b"\xff\xd9")
     if content_type == "image/png":
-        return (
+        if not (
             size >= 45
             and data[:8] == _PNG_SIGNATURE
             and struct.unpack_from(">I", data, 8)[0] == 13
             and data[12:16] == b"IHDR"
             and data.endswith(_PNG_IEND)
-        )
+        ):
+            return False
+        width, height = struct.unpack_from(">II", data, 16)
+        return width > 0 and height > 0
     if content_type == "image/webp":
         if size < 20 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
             return False
@@ -350,7 +354,7 @@ def _bytes_match_content_type(data: bytes, content_type: str) -> bool:
     if content_type == "audio/ogg":
         return size >= 28 and data[:4] == b"OggS"
     if content_type == "audio/mpeg":
-        if size >= 10 and data[:3] == b"ID3":
+        if size > 10 and data[:3] == b"ID3":
             return data[3] in (2, 3, 4) and data[4] != 0xFF and all(b < 0x80 for b in data[6:10])
         if size >= 4 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0:
             version_bits = (data[1] >> 3) & 0x03
@@ -478,7 +482,11 @@ def _write_verified_temp(storage_root: Path, data: bytes, expected_sha256: str, 
     root = Path(storage_root).resolve()
     _prepare_dir(root)
     tmp_dir = root / ".tmp"
+    if tmp_dir.is_symlink():
+        raise MediaError("Symlinked temp media directory is not allowed", status=500, media_id=media_id)
     _prepare_dir(tmp_dir)
+    if not tmp_dir.resolve().is_relative_to(root):
+        raise MediaError("Resolved temp media directory escapes storage root", status=500, media_id=media_id)
     fd, raw_tmp = tempfile.mkstemp(prefix=".upload-", dir=tmp_dir)
     tmp_path = Path(raw_tmp)
     try:
@@ -703,7 +711,7 @@ def link_media(
             (valid_id, valid_inspection, valid_item),
         ).fetchone()
         if existing_link is not None:
-            if existing_link[0] != effective_date:
+            if valid_date is not None and existing_link[0] != valid_date:
                 raise MediaError(
                     "Media is already linked to this item with a different observationDate",
                     status=409,
