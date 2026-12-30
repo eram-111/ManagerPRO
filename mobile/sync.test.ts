@@ -225,7 +225,7 @@ class FakeSyncServer {
 
         const current = this.inspections.get(inspectionId);
         if (!current) {
-          throw new SyncTransportError('Inspection not found', { status: 404, retryable: false });
+          throw new SyncTransportError('Inspection revision conflict', { status: 409, retryable: false, conflict: true });
         }
         if (Number(current.revision) !== Number(payload.revision)) {
           throw new SyncTransportError('Finish revision conflict', { status: 409, retryable: false, conflict: true });
@@ -642,7 +642,7 @@ test('accepting the desk draft cancels the dependent finish and its provisional 
 test('a failed conflict refresh leaves the finish recoverable until a matching snapshot arrives', async () => {
   const { repo, engine, transport, inspectionId } = await conflictingFinish('finish');
   const getInspection = transport.getInspection;
-  transport.getInspection = async () => null;
+  transport.getInspection = async () => { throw new Error('Offline'); };
   const result = await engine.syncNow('manual');
   const opId = result.push.conflicts[0];
   await assert.rejects(engine.reconcileConflict(opId, 'accept_server'), /server draft/);
@@ -1019,4 +1019,49 @@ test('integrity guards reject tampered receipts/downloads, preserve draft on 422
   const goodPrefetch = await engine.prefetchActiveEvidence({ unitIds: ['maple-210'] });
   assert.deepEqual(goodPrefetch.downloaded, ['photo-remote-tamper']);
   assert.deepEqual(await repo.readMediaBytes('photo-remote-tamper'), JPEG_BYTES);
+});
+
+test('confirmed missing draft can be discarded or restored after a server reset', async () => {
+  for (const choice of ['keep_local', 'accept_server'] as const) {
+    const { repo, engine, server, inspectionId } = await conflictingFinish('finish');
+    server.inspections.clear();
+    const result = await engine.syncNow('manual');
+    const [op] = result.push.conflicts;
+    assert.ok(op);
+    await engine.reconcileConflict(op, choice, { syncAfter: true });
+    assert.equal((await repo.listOutbox()).length, 0);
+    if (choice === 'keep_local') {
+      assert.equal(server.inspections.get(inspectionId)?.revision, 1);
+      assert.equal((await repo.getInspection(inspectionId))?.status, 'completed');
+      assert.equal(server.d6Exports.size, 1);
+    } else {
+      assert.equal(await repo.getInspection(inspectionId), null);
+      assert.equal((await repo.listWorkOrders()).length, 0);
+      assert.equal((await repo.getUnit(sample.unitId))?.tasks[0].status, 'Open');
+      assert.equal((await repo.openInspectionDraft({ unitId: sample.unitId, kind: 'move_out' })).revision, 0);
+    }
+  }
+});
+
+test('restoring a draft after reset uploads cached evidence before its full revision zero save', async () => {
+  const repo = new LocalRepository({ stateStore: new MemoryStateStore(), binaryStore: new MemoryBinaryStore() });
+  await repo.seedFromPortfolio(snapshot, { [sample.unitId]: sample.items });
+  const server = new FakeSyncServer();
+  const engine = new SyncEngine({ repo, transport: server.toTransport(), online: true });
+  const { inspectionId, unitId, tenancyId } = await repo.openInspectionDraft({ unitId: sample.unitId, kind: 'move_out' });
+  await repo.captureAndLinkMedia({ mediaId: 'photo-reset', mediaKind: 'photo', owner: { inspectionId, unitId, tenancyId },
+    room: 'Entrance', itemIds: ['3'], observationDate: '2026-12-15', capturedAt: null,
+    contentType: 'image/jpeg', bytes: JPEG_BYTES });
+  await engine.syncNow('manual');
+  server.inspections.clear();
+  server.media.clear();
+  server.changes = [];
+  await repo.saveInspectionEdit({ inspectionId, observations: [{ itemId: '2', state: 'rated', rating: 3, note: 'Edit' }] });
+  const [op] = (await engine.syncNow('manual')).push.conflicts;
+  assert.ok(op);
+  await engine.reconcileConflict(op, 'keep_local', { syncAfter: true });
+  assert.equal((await repo.listOutbox()).length, 0);
+  assert.equal(server.inspections.get(inspectionId)?.revision, 1);
+  assert.ok(server.media.has('photo-reset'));
+  assert.deepEqual((await repo.getInspection(inspectionId))?.observations[2].mediaIds, ['photo-reset']);
 });

@@ -84,6 +84,7 @@ export interface SyncTransport {
   downloadMedia(record: StoredMediaRecord): Promise<{ bytes: Uint8Array; contentType: string }>;
   deleteMedia?(mediaId: string, payload: Record<string, unknown>): Promise<PushResourceReceipt>;
   putInspection(inspectionId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  // Null means the API confirmed absence. Unavailable or invalid responses must throw.
   getInspection(inspectionId: string): Promise<Record<string, unknown> | null>;
   finishInspection(inspectionId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
   pushResource?(op: OutboxOperation): Promise<PushResourceReceipt>;
@@ -338,12 +339,15 @@ export function createHttpSyncTransport(options: HttpTransportOptions): SyncTran
 
     async getInspection(inspectionId) {
       try {
-        return await requestJson<Record<string, unknown>>(
+        const result = await requestJson<Record<string, unknown>>(
           `/v1/inspections/${encodeURIComponent(inspectionId)}`,
           { method: 'GET' },
         );
+        if (result?.inspectionId !== inspectionId) throw new SyncTransportError('Invalid draft', { retryable: true });
+        return result;
       } catch (error) {
-        if (error instanceof SyncTransportError && error.status === 404) {
+        if (error instanceof SyncTransportError && error.status === 404 &&
+            error.body?.code === 'missing_draft' && error.body.inspectionId === inspectionId) {
           return null;
         }
         throw error;
@@ -838,10 +842,11 @@ export class SyncEngine {
 
   private async fetchConflictSnapshot(
     op: OutboxOperation,
-  ): Promise<{ revision: number | null; payload: Record<string, unknown> | null }> {
+  ): Promise<{ revision: number | null; payload: Record<string, unknown> | null; missing?: boolean }> {
     if (op.kind === 'inspection_upsert' || op.kind === 'inspection_finish') {
       try {
         const latest = await this.transport.getInspection(op.entityId);
+        if (latest === null) return { revision: null, payload: null, missing: true };
         if (latest && typeof latest === 'object') {
           return {
             revision: typeof latest.revision === 'number' ? latest.revision : null,
@@ -926,8 +931,10 @@ export class SyncEngine {
     options?: { syncAfter?: boolean },
   ): Promise<{ resolved: boolean; syncResult?: SyncRunResult }> {
     const op = (await this.repo.listOutbox(['conflict'])).find(item => item.operationId === operationId);
-    const refreshedDraft = this.online && op && !op.conflict?.serverPayload
-      ? (await this.fetchConflictSnapshot(op)).payload : undefined;
+    const snapshot = this.online && op && !op.conflict?.serverPayload
+      ? await this.fetchConflictSnapshot(op) : undefined;
+    // A timeout, malformed body or missing API route cannot authorize a discard.
+    const refreshedDraft = snapshot?.missing ? null : snapshot?.payload ?? undefined;
     const outcome = await this.repo.reconcileConflict(operationId, resolution, refreshedDraft);
     await this.emitStatus();
     if (options?.syncAfter && this.online) {

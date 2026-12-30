@@ -650,6 +650,11 @@ def create_app(
         payload = _body()
         with connect() as db:
             source = _source(db, inspection_id, payload)
+            # A reset also removes evidence. Detect the missing draft first so
+            # the phone can restore its local files before retrying revision 0.
+            revision = payload.get("revision")
+            if type(revision) is int and revision > 0 and not _existing(db, inspection_id):
+                abort(409, "Inspection revision conflict")
             _verify_edits(db, inspection_id, payload)
             saved = inspections.save_draft(db, inspection_id, payload, source=source)
             sync.record_inspection_change(db, saved, operation_id=payload["operationId"])
@@ -663,6 +668,12 @@ def create_app(
                 abort(422, "Invalid saved revision")
             revision = int(revision)
         with connect() as db:
+            if revision is None:
+                draft = _existing(db, inspection_id)
+                if draft is None:
+                    return {"error": "Inspection revision not found", "code": "missing_draft",
+                            "inspectionId": inspection_id, "unresolvedItemIds": []}, 404
+                return draft
             return inspections.get_draft(db, inspection_id, revision)
 
     @app.get("/v1/inspections/<inspection_id>/comparison")
@@ -695,6 +706,8 @@ def create_app(
         payload = _body()
         with connect() as db:
             draft = _existing(db, inspection_id)
+            if draft is None and payload.get("revision"):
+                abort(409, "Inspection revision conflict")
             task_id = _move_task_id(db, draft["unitId"], draft["kind"]) if draft else None
             op_id = payload.get("operationId")
             replaying_op = (

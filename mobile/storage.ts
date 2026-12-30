@@ -1635,6 +1635,17 @@ export class LocalRepository {
     return op;
   }
 
+  private enqueueMediaUpload(state: LocalDatabaseState, file: StoredMediaRecord, operationId: string) {
+    const { mediaId, mediaKind, contentType, sizeBytes, owner, room, itemIds, observationDate,
+      capturedAt, checksum } = file;
+    return this.enqueue(state, {
+      operationId, kind: 'media_upload', entityType: 'media', entityId: mediaId, unitId: owner.unitId,
+      baseRevision: 0, mediaDependencies: [],
+      payload: { mediaId, mediaKind, contentType, sizeBytes, owner: clone(owner), room, itemIds: [...itemIds],
+        observationDate, capturedAt, checksum },
+    });
+  }
+
   private buildInspectionPutPayload(
     inspection: StoredInspection,
     operationId: string,
@@ -2261,28 +2272,7 @@ export class LocalRepository {
         const uploadOpId = input.operationId
           ? assertOpaqueId(input.operationId, 'operationId')
           : `media-up:${mediaId}`;
-        const uploadOp = this.enqueue(state, {
-          operationId: uploadOpId,
-          kind: 'media_upload',
-          entityType: 'media',
-          entityId: mediaId,
-          unitId: input.owner.unitId,
-          baseRevision: 0,
-          // Wire metadata strictly excludes internal storageKey / device paths.
-          payload: {
-            mediaId,
-            mediaKind: record.mediaKind,
-            contentType: record.contentType,
-            sizeBytes: record.sizeBytes,
-            owner: clone(record.owner),
-            room: record.room,
-            itemIds: [...record.itemIds],
-            observationDate: record.observationDate,
-            capturedAt: record.capturedAt,
-            checksum: record.checksum,
-          },
-          mediaDependencies: [],
-        });
+        const uploadOp = this.enqueueMediaUpload(state, record, uploadOpId);
 
         let inspectionOp: OutboxOperation | undefined;
         if (input.linkToObservation !== false) {
@@ -3301,17 +3291,39 @@ export class LocalRepository {
       }
       const ts = this.timestamp();
       const isInspection = op.kind === 'inspection_upsert' || op.kind === 'inspection_finish';
-      const serverPayload = refreshedDraft ?? op.conflict.serverPayload;
-      const serverRev = typeof refreshedDraft?.revision === 'number'
+      // Only a fresh, authoritative absence is represented by null. A failed
+      // refresh is undefined and must still pass the snapshot checks below.
+      const missing = isInspection && refreshedDraft === null;
+      const serverPayload = missing ? null : refreshedDraft ?? op.conflict.serverPayload;
+      const serverRev = missing ? 0 : typeof refreshedDraft?.revision === 'number'
         ? refreshedDraft.revision : op.conflict.serverRevision;
-      if (isInspection && (!serverPayload || serverPayload.inspectionId !== op.entityId ||
+      if (isInspection && !missing && (!serverPayload || serverPayload.inspectionId !== op.entityId ||
           serverPayload.unitId !== op.unitId || !Array.isArray(serverPayload.observations) ||
           serverRev === null || serverPayload.revision !== serverRev ||
           serverRev < (state.inspections[op.entityId]?.revision ?? 0))) {
         throw new StorageError('Refresh the server draft before resolving this conflict.', 'MISSING_SNAPSHOT');
       }
 
+      if (missing) {
+        state.deferredChanges = state.deferredChanges.filter(change =>
+          !(change.entityType === 'inspection' && change.entityId === op.entityId));
+      }
       if (resolution === 'keep_local') {
+        if (missing) {
+          const ins = state.inspections[op.entityId];
+          const linked = new Set(ins.observations.flatMap(row => row.mediaIds));
+          for (const file of Object.values(state.media)) {
+            if (file.deleted || file.owner.unitId !== ins.unitId || file.owner.tenancyId !== ins.tenancyId ||
+                !(linked.has(file.mediaId) || file.owner.inspectionId === ins.baselineId)) continue;
+            if (!file.cachedLocally) throw new StorageError('Missing local evidence.', 'MISSING_EVIDENCE');
+            if (state.outbox.some(other => other.kind === 'media_upload' && other.entityId === file.mediaId)) continue;
+            file.serverVerified = false;
+            file.remoteAvailable = false;
+            file.uploadState = 'pending';
+            this.enqueueMediaUpload(state, file, this.genId('restore-media'));
+          }
+          op.mediaDependencies = this.unverifiedMediaDeps(state, linked);
+        }
         const freshOpId = this.genId('op-rebased');
         const nextBase = serverRev !== null ? serverRev : (op.baseRevision ?? 0);
         if (op.kind === 'inspection_finish') {
@@ -3405,6 +3417,11 @@ export class LocalRepository {
         });
       }
       if (isInspection) {
+        if (missing) {
+          // Keep a tombstone so migration cannot resurrect an old discarded draft.
+          state.inspections[op.entityId].deleted = true;
+          state.inspections[op.entityId].dirty = false;
+        }
         state.inspections[op.entityId].status = 'draft';
         state.inspections[op.entityId].localRevision += 1;
       }

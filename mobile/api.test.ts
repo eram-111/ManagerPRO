@@ -16,7 +16,11 @@ test('an older API without a write route keeps the operation retryable', async (
   const real = phoneTransport(origin, async () => Response.json({ error: 'Inspection not found' }, { status: 404 }));
   await assert.rejects(real.finishInspection('insp-1', { operationId: 'op-1', revision: 1, selectedItemIds: [] }),
     (error: unknown) => error instanceof SyncTransportError && !error.retryable && error.status === 404);
-  assert.equal(await phoneTransport(origin, async () => missing()).getInspection('insp-1'), null);
+  await assert.rejects(transport.getInspection('insp-1'), /requested URL/);
+  const absent = phoneTransport(origin, async () => Response.json(
+    { code: 'missing_draft', inspectionId: 'insp-1' }, { status: 404 }));
+  assert.equal(await absent.getInspection('insp-1'), null);
+  await assert.rejects(absent.getInspection('other'), /404/);
 });
 
 test('inspection saves and finishes need a receipt for the same request', async () => {

@@ -9,7 +9,7 @@ import { apiOrigin, shortDate, Task, Unit } from './data';
 import { alerts, deviceStores, enableAlerts, listenAlerts, listenNetwork, readUri, settings } from './native';
 import { emailApi, workApi } from './api';
 import {
-  initialize, loadUnit, openVisit, Phone, VisitState, workClock, reportKey,
+  initialize, loadUnit, openVisit, Phone, VisitState, workClock, reportKey, selectionKey, stageKey,
 } from './workflow';
 import { createWorkSession, WorkSnapshot, WorkUnit } from './work';
 import type { OutboxOperation, StoredInspection, StoredUnit, StoredWorkOrder } from './storage';
@@ -221,10 +221,16 @@ export function SyncPanel({ app, back }: { app: Runtime; back: () => void }) {
       <Text style={ui.heading}>{op.kind.replaceAll('_', ' ')} · {op.status}</Text>
       <Text style={[ui.caption, ui.num]}>{op.unitId ?? op.entityId}</Text>
       {op.status === 'conflict' && <>
-        <Text style={ui.warning}>Keeping the server copy discards your local edits and any provisional finish. Keeping your copy retries your edits against the server revision.</Text>
+        <Text style={ui.warning}>Discarding removes your edits and any provisional finish. If the server has no draft, discarding starts over. Keeping your edits retries the save.</Text>
         {(['keep_local', 'accept_server'] as const).map(choice => <Action key={choice} disabled={busy || !app.online}
           label={choice === 'keep_local' ? 'Keep my edits' : 'Discard edits and use server copy'}
-          run={() => run(() => engine.reconcileConflict(op.operationId, choice, { syncAfter: true }))} />)}
+          run={() => run(async () => {
+            await engine.reconcileConflict(op.operationId, choice, { syncAfter: true });
+            if (choice === 'accept_server' && (op.kind === 'inspection_upsert' || op.kind === 'inspection_finish')) {
+              settings.setItem(stageKey(op.entityId), 'no');
+              settings.setItem(selectionKey(op.entityId), 'null');
+            }
+          })} />)}
       </>}
     </View>)}
     <View style={ui.card}>

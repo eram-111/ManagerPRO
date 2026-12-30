@@ -149,6 +149,16 @@ class ApiTests(unittest.TestCase):
         self.check(self.api.get(self.route + "?revision=3"), 404)
         self.check(self.api.get(self.route + "?revision=abc"), 422)
 
+    def test_missing_draft_is_distinct_from_a_missing_route_or_old_revision(self):
+        missing = self.check(self.api.get(self.route), 404)
+        self.assertEqual(missing["code"], "missing_draft")
+        self.assertEqual(missing["inspectionId"], self.unit["inspectionId"])
+        self.assertNotIn("code", self.check(self.api.get(self.route + "?revision=1"), 404))
+        self.check(self.save([rated("1", mediaIds=["previous-photo"])], 2), 409)
+        self.check(self.api.post(self.route + "/finish", json={
+            "operationId": "finish-after-reset", "revision": 2, "selectedItemIds": [],
+        }), 409)
+
     def test_source_is_server_owned_and_scoped_to_one_unit(self):
         other = self.api.get("/v1/units/b1-103").json
         for changes in ({"unitId": "portfolio"}, {"tenancyId": other["tenancyId"]},

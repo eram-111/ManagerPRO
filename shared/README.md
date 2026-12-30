@@ -63,6 +63,8 @@ The response and `GET /v1/inspections/{inspectionId}` return the inspection iden
 
 A `rated` row requires an integer 1–5. A `not_inspected` row requires a reason in `note`. Both pending and uninspected rows have null ratings and can be saved in `capture` or `review`. Entering `repairs` requires ratings for **all current items**, including omitted ones. Missing historical ratings never block advancement. No draft save triggers AI, completion or Excel export.
 
+On a revision conflict, GET the latest inspection before offering recovery. Only HTTP 404 with `{"code":"missing_draft","inspectionId":"…"}` on that latest GET confirms the draft is absent. A stale save or finish against a reset server returns 409. The manager may restore cached evidence and the full draft from revision zero, or explicitly discard local edits and the provisional finish. Connection failures and unrelated 404s leave the conflict queued.
+
 ### Compare
 
 `GET /v1/inspections/{inspectionId}/comparison` returns `inspectionId`, `revision`, `step`, `rows` in checklist order and `summary`. The second row after the example save is
