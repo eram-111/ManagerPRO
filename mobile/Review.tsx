@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import Feather from '@expo/vector-icons/Feather';
 import type { Unit } from './data';
-import { ink, line, muted, teal, ui } from './theme';
+import { fonts, palette, ratingTone, shadowBar, shadowCard, ui } from './theme';
 import {
   CHANGE_TITLES, CONDITION_NAMES, LABELS, LABEL_DESCRIPTIONS, LABEL_TITLES,
   Label, LabelSuggestion, LabelSuggestionRequest, LabelSuggestionResponse,
@@ -71,18 +71,60 @@ type ItemCardProps = {
   onLayoutItem: (y: number) => void;
 };
 
+const shortConditions: Record<number, string> = { 1: 'Unsafe', 2: 'Poor', 3: 'Fair', 4: 'Good', 5: 'Great' };
+const stepLabels = ['Capture', 'Review', 'Repairs', 'Contact'] as const;
+
+function ProgressTrack() {
+  return <View style={styles.trackRow}>
+    {stepLabels.map((label, idx) => {
+      const n = idx + 1;
+      const done = n < 2;
+      const active = n === 2;
+      return <React.Fragment key={label}>
+        {idx > 0 && <View style={[styles.trackLine, done && { backgroundColor: palette.primary }]} />}
+        <View style={styles.trackNode}>
+          <View style={[
+            styles.trackDot,
+            done && { backgroundColor: palette.primary, borderColor: palette.primary },
+            active && { backgroundColor: palette.primary, borderColor: palette.primaryBorder, borderWidth: 3 },
+          ]}>
+            {done && <Feather name="check" size={8} color="#ffffff" />}
+          </View>
+          <Text style={[
+            styles.trackLabel,
+            active && { color: palette.primary, fontWeight: '700' },
+            done && { color: palette.ink },
+          ]}>
+            {label}
+          </Text>
+        </View>
+      </React.Fragment>;
+    })}
+  </View>;
+}
+
+function ScorePips({ score }: { score: number | null }) {
+  const tone = ratingTone(score);
+  return <View style={{ flexDirection: 'row', gap: 3, alignItems: 'center' }}>
+    {[1, 2, 3, 4, 5].map(n => (
+      <View
+        key={n}
+        style={[
+          styles.pip,
+          score !== null && n <= score
+            ? { backgroundColor: tone.solid }
+            : { backgroundColor: palette.line },
+        ]}
+      />
+    ))}
+  </View>;
+}
+
 function outcomeColors(entry: ReviewRow) {
-  if (entry.isUnsafe) return { bg: '#fdeceb', fg: '#af3426', icon: 'alert-triangle' as const };
-  switch (entry.row.change) {
-    case 'worse':
-      return { bg: '#fff0df', fg: '#86350a', icon: 'trending-down' as const };
-    case 'better':
-      return { bg: '#eaf4ef', fg: teal, icon: 'trending-up' as const };
-    case 'same':
-      return { bg: '#e4ece9', fg: ink, icon: 'minus' as const };
-    case 'uncomparable':
-      return { bg: '#eef1f0', fg: muted, icon: 'help-circle' as const };
-  }
+  if (entry.isUnsafe) return { bg: palette.dangerSoft, fg: palette.danger };
+  if (entry.row.change === 'worse') return { bg: palette.brassSoft, fg: palette.brass };
+  if (entry.row.change === 'better') return { bg: palette.successSoft, fg: palette.success };
+  return { bg: palette.surfaceSubtle, fg: palette.muted };
 }
 
 function EvidenceStrip({
@@ -93,7 +135,7 @@ function EvidenceStrip({
   mediaPreview?: (mediaId: string) => MediaPreview | null;
 }) {
   if (!mediaIds.length) return null;
-  return <View style={styles.evidenceGroup}>
+  return <View style={{ gap: 6 }}>
     <Text style={ui.caption}>{label} ({mediaIds.length})</Text>
     <View style={styles.evidenceRow}>
       {mediaIds.map((mediaId, index) => {
@@ -103,7 +145,7 @@ function EvidenceStrip({
           {preview?.uri && preview.kind !== 'voice' ? (
             <Image source={{ uri: preview.uri }} style={styles.thumb} accessibilityIgnoresInvertColors />
           ) : (
-            <Feather name={preview?.kind === 'voice' ? 'mic' : 'image'} size={15} color={teal} />
+            <Feather name={preview?.kind === 'voice' ? 'mic' : 'image'} size={13} color={palette.primary} />
           )}
           <Text style={styles.evidenceText} numberOfLines={1}>{caption}</Text>
         </View>;
@@ -151,7 +193,7 @@ function ReviewItemCard({
     style={[
       ui.card,
       uninspected && styles.cardUninspected,
-      pending && !uninspected && styles.cardPending,
+      isUnsafe && styles.cardUnsafe,
       focused && styles.cardFocused,
     ]}
   >
@@ -159,124 +201,130 @@ function ReviewItemCard({
       <View style={{ flex: 1, gap: 2 }}>
         <View style={[ui.row, { flexWrap: 'wrap', gap: 6 }]}>
           <Text style={ui.heading}>{row.name}</Text>
-          {isNew && <View style={[styles.badge, { backgroundColor: '#e4ece9' }]}>
-            <Text style={[styles.badgeText, { color: ink }]}>New item</Text>
-          </View>}
+          {isNew && (
+            <View style={[ui.badge, { backgroundColor: palette.primarySoft }]}>
+              <Text style={[ui.badgeText, { color: palette.primary }]}>New</Text>
+            </View>
+          )}
         </View>
         {!!row.ageAtMoveIn && <Text style={ui.caption}>Age at move-in: {row.ageAtMoveIn}</Text>}
       </View>
-      <View style={[styles.badge, { backgroundColor: badge.bg }]}>
-        <Feather name={badge.icon} size={13} color={badge.fg} />
-        <Text style={[styles.badgeText, { color: badge.fg }]}>
+      <View style={[ui.badge, { backgroundColor: badge.bg }]}>
+        <Text style={[ui.badgeText, ui.num, { color: badge.fg }]}>
           {isUnsafe ? 'Unsafe · 1/5' : CHANGE_TITLES[row.change]}
           {deltaText && !isUnsafe ? ` · ${deltaText}` : ''}
         </Text>
       </View>
     </View>
 
-    {uninspected && <View style={styles.uninspectedBox}>
-      <View style={[ui.row, { gap: 6 }]}>
-        <Feather name="alert-circle" size={16} color="#86350a" />
+    {uninspected && (
+      <View style={styles.uninspectedBox}>
         <Text style={styles.warningTitle}>Not inspected — rating required</Text>
+        <Text style={ui.body}>
+          {row.after.note}
+          {observedAt || observationDate ? ` · ${formatObservedDate(observedAt ?? observationDate)}` : ''}
+        </Text>
+        <View style={styles.inlineActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Rate item · ${row.name}`}
+            onPress={onStartRating}
+            style={styles.smallPrimary}
+          >
+            <Text style={styles.smallPrimaryText}>Rate item</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Save draft · ${row.name}`}
+            onPress={onSaveDraft}
+            style={styles.smallSecondary}
+          >
+            <Text style={styles.smallSecondaryText}>Save draft</Text>
+          </Pressable>
+        </View>
       </View>
-      <Text style={ui.body}>
-        Reason: {row.after.note}
-        {observedAt || observationDate ? ` · ${formatObservedDate(observedAt ?? observationDate)}` : ''}
-      </Text>
-      <Text style={ui.caption}>
-        Inspect and rate this item to continue, or save this draft and finish later.
-      </Text>
-      <View style={styles.inlineActions}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Rate item · ${row.name}`}
-          onPress={onStartRating}
-          style={[styles.smallPrimary, ratingExpanded && styles.smallPrimaryActive]}
-        >
-          <Text style={styles.smallPrimaryText}>Rate item</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Save draft · ${row.name}`}
-          onPress={onSaveDraft}
-          style={styles.smallSecondary}
-        >
-          <Text style={styles.linkText}>Save draft</Text>
-        </Pressable>
+    )}
+
+    {pending && (
+      <Text style={styles.warningText}>Not rated yet. Choose a score 1–5 to continue.</Text>
+    )}
+
+    {history.length > 0 && (
+      <View style={styles.historyStrip}>
+        {history.map((prev, idx) => (
+          <Text key={`${prev.observedAt}-${idx}`} style={ui.caption}>
+            Earlier ({formatObservedDate(prev.observationDate ?? prev.observedAt)}): Not inspected — {prev.note}
+          </Text>
+        ))}
       </View>
-    </View>}
+    )}
 
-    {pending && <View style={styles.pendingBox}>
-      <Feather name="clock" size={15} color="#86350a" />
-      <Text style={[styles.warningText, { flex: 1 }]}>
-        Not rated yet. Choose a score 1–5 to continue.
-      </Text>
-    </View>}
-
-    {history.length > 0 && <View style={styles.historyBox}>
-      {history.map((prev, idx) => <Text key={`${prev.observedAt}-${idx}`} style={ui.caption}>
-        Earlier observation ({formatObservedDate(prev.observationDate ?? prev.observedAt)}): Not inspected — {prev.note}
-      </Text>)}
-    </View>}
-
-    <View style={styles.baselineBox}>
-      <View style={ui.between}>
-        <Text style={styles.sectionLabel}>Move-in baseline</Text>
-        <Text style={ui.body}>{formatScore(row.before.rating)}</Text>
+    <View style={styles.compareStrip}>
+      <View style={styles.compareCol}>
+        <Text style={styles.compareLabel}>MOVE-IN</Text>
+        <View style={[ui.row, { gap: 7 }]}>
+          <ScorePips score={row.before.rating} />
+          <Text style={[styles.compareScore, ui.num]}>{formatScore(row.before.rating)}</Text>
+        </View>
+        {!!row.before.note && <Text style={ui.caption}>{row.before.note}</Text>}
       </View>
-      {!!row.before.note && <Text style={ui.caption}>{row.before.note}</Text>}
-      {missingBaseline && afterState === 'rated' && (
-        <Text style={ui.caption}>No move-in score on file — current rating is saved and does not block continuing.</Text>
-      )}
+      <View style={styles.compareDivider} />
+      <View style={styles.compareCol}>
+        <Text style={styles.compareLabel}>
+          MOVE-OUT{observationDate ? ` · ${formatObservedDate(observationDate)}` : ''}
+        </Text>
+        <View style={[ui.row, { gap: 7 }]}>
+          <ScorePips score={row.after.rating} />
+          <Text style={[styles.compareScore, ui.num, isUnsafe && { color: palette.danger }]}>
+            {row.after.rating !== null ? formatScore(row.after.rating) : (uninspected ? 'Not inspected' : 'Unrated')}
+          </Text>
+        </View>
+      </View>
     </View>
 
-    <View style={{ gap: 8 }}>
-      <View style={ui.between}>
-        <Text style={styles.sectionLabel}>
-          Move-out{observationDate ? ` · ${formatObservedDate(observationDate)}` : ''}
-        </Text>
-        <Text style={[ui.body, isUnsafe && { color: '#af3426', fontWeight: '700' }]}>
-          {row.after.rating !== null ? formatScore(row.after.rating) : (uninspected ? 'Not inspected' : 'Unrated')}
-        </Text>
+    {missingBaseline && afterState === 'rated' && (
+      <Text style={ui.caption}>No move-in score on file — current rating is saved and does not block continuing.</Text>
+    )}
+
+    {showScorePicker && (
+      <View
+        style={styles.scores}
+        accessibilityRole="radiogroup"
+        accessibilityLabel={`${row.name} move-out rating`}
+      >
+        {SCORES.map(score => {
+          const selected = row.after.rating === score;
+          const selectedBg = ratingTone(score).solid;
+          return <Pressable
+            key={score}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: selected }}
+            accessibilityLabel={`${row.name} · ${score} ${CONDITION_NAMES[score]}`}
+            onPress={() => {
+              setReasonAlert(null);
+              onRate(score);
+            }}
+            style={[
+              styles.score,
+              selected && { backgroundColor: selectedBg, borderColor: selectedBg },
+            ]}
+          >
+            <Text style={[styles.scoreNum, ui.num, selected && { color: '#ffffff' }]}>{score}</Text>
+            <Text style={[styles.scoreSub, selected && { color: 'rgba(255,255,255,0.88)' }]} numberOfLines={1}>
+              {shortConditions[score]}
+            </Text>
+          </Pressable>;
+        })}
       </View>
+    )}
 
-      {showScorePicker && <>
-        <Text style={ui.caption}>
-          {uninspected ? 'Select a new rating after inspecting (earlier note stays in history):' : '1 Unsafe · 2 Poor · 3 Fair · 4 Good · 5 Excellent'}
-        </Text>
-        <View
-          style={styles.scores}
-          accessibilityRole="radiogroup"
-          accessibilityLabel={`${row.name} move-out rating`}
-        >
-          {SCORES.map(score => {
-            const selected = row.after.rating === score;
-            return <Pressable
-              key={score}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: selected }}
-              accessibilityLabel={`${row.name} · ${score} ${CONDITION_NAMES[score]}`}
-              onPress={() => {
-                setReasonAlert(null);
-                onRate(score);
-              }}
-              style={[
-                styles.score,
-                selected && (score === 1 ? styles.scoreUnsafeSelected : styles.scoreSelected),
-              ]}
-            >
-              <Text style={[ui.heading, selected && styles.white]}>{score}</Text>
-            </Pressable>;
-          })}
-        </View>
-      </>}
-
+    <View style={{ gap: 6 }}>
       <TextInput
         ref={noteInputRef}
         multiline
         value={uninspected && reasonDraft !== null ? reasonDraft : row.after.note}
         placeholder={uninspected ? 'Reason item was not inspected' : 'Move-out observation note'}
-        placeholderTextColor={muted}
+        placeholderTextColor={palette.mutedSoft}
         accessibilityLabel={`${row.name} ${uninspected ? 'not inspected reason' : 'move-out note'}`}
         style={[ui.field, styles.noteInput]}
         onChangeText={text => {
@@ -292,169 +340,153 @@ function ReviewItemCard({
       />
       {reasonAlert && <Text accessibilityRole="alert" style={styles.warningText}>{reasonAlert}</Text>}
 
-      {!uninspected && <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${row.name} · Mark not inspected`}
-        style={styles.textButton}
-        onPress={() => {
-          if (!row.after.note.trim()) {
-            setReasonAlert('Enter a reason in the note field, then tap Mark not inspected again.');
-            noteInputRef.current?.focus();
-            return;
-          }
-          setReasonAlert(null);
-          onMarkNotInspected();
-        }}
-      >
-        <Text style={styles.mutedLink}>Mark not inspected</Text>
-      </Pressable>}
-    </View>
-
-    {(renderItemEvidence || hasEvidence) && <View style={styles.dividerSection}>
-      {renderItemEvidence ? (
-        renderItemEvidence(row.itemId, row.before.mediaIds, row.after.mediaIds)
-      ) : (
-        <View style={{ gap: 6 }}>
-          <EvidenceStrip label="Move-in evidence" mediaIds={row.before.mediaIds} mediaPreview={mediaPreview} />
-          <EvidenceStrip label="Move-out evidence" mediaIds={row.after.mediaIds} mediaPreview={mediaPreview} />
-        </View>
-      )}
-    </View>}
-
-    {row.suggestion && <View style={[styles.suggestionBox, row.suggestion.stale && styles.suggestionStale]}>
-      <View style={ui.between}>
-        <View style={[ui.row, { gap: 6 }]}>
-          <Feather name={row.suggestion.stale ? 'alert-triangle' : 'tag'} size={15} color={row.suggestion.stale ? '#86350a' : teal} />
-          <Text style={[styles.sectionLabel, row.suggestion.stale && { color: '#86350a' }]}>AI suggestion</Text>
-        </View>
-        {row.suggestion.stale ? (
-          <View style={[styles.badge, { backgroundColor: '#fff0df' }]}>
-            <Text style={[styles.badgeText, { color: '#86350a' }]}>Stale</Text>
-          </View>
-        ) : row.suggestion.value === null ? (
-          <View style={[styles.badge, { backgroundColor: '#eef1f0' }]}>
-            <Text style={[styles.badgeText, { color: muted }]}>Withheld</Text>
-          </View>
-        ) : decisionState === 'confirmed' ? (
-          <View style={[styles.badge, { backgroundColor: '#eaf4ef' }]}>
-            <Feather name="check" size={12} color={teal} />
-            <Text style={[styles.badgeText, { color: teal }]}>Confirmed</Text>
-          </View>
-        ) : decisionState === 'overridden' ? (
-          <View style={[styles.badge, { backgroundColor: '#e4ece9' }]}>
-            <Text style={[styles.badgeText, { color: ink }]}>Manager override</Text>
-          </View>
-        ) : null}
-      </View>
-
-      {row.suggestion.stale && (
-        <Text accessibilityRole="alert" style={styles.warningText}>
-          {formatStaleReasons(row.suggestion.staleReasons)}. Review manually or request updated suggestions.
-        </Text>
-      )}
-
-      {row.suggestion.value !== null && (
-        <Text style={ui.body}>
-          Suggested label: <Text style={{ fontWeight: '700' }}>{LABEL_TITLES[row.suggestion.value]}</Text>
-        </Text>
-      )}
-      {!!row.suggestion.reason && <Text style={ui.body}>{row.suggestion.reason}</Text>}
-      <Text style={ui.caption}>
-        {[
-          row.suggestion.source === 'after.note' ? 'From move-out note' : row.suggestion.source,
-          row.suggestion.revision !== null ? `Rev ${row.suggestion.revision}` : null,
-          row.suggestion.model ?? null,
-        ].filter(Boolean).join(' · ') || 'Advisory only — manager decides final label'}
-      </Text>
-
-      {!row.suggestion.stale && row.suggestion.value !== null && canLabel && row.finalLabel !== row.suggestion.value && (
+      {!uninspected && (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Use suggested label ${LABEL_TITLES[row.suggestion.value]} for ${row.name}`}
-          onPress={onAcceptSuggestion}
-          style={styles.acceptButton}
+          accessibilityLabel={`${row.name} · Mark not inspected`}
+          style={styles.mutedLinkBtn}
+          onPress={() => {
+            if (!row.after.note.trim()) {
+              setReasonAlert('Enter a reason in the note field, then tap Mark not inspected again.');
+              noteInputRef.current?.focus();
+              return;
+            }
+            setReasonAlert(null);
+            onMarkNotInspected();
+          }}
         >
-          <Feather name="check" size={15} color={teal} />
-          <Text style={styles.linkText}>Use suggestion ({LABEL_TITLES[row.suggestion.value]})</Text>
+          <Feather name="slash" size={12} color={palette.muted} />
+          <Text style={styles.mutedLink}>Mark not inspected</Text>
         </Pressable>
       )}
-    </View>}
+    </View>
 
-    {!!unresolvedPrompt && <View style={styles.promptBox}>
-      <View style={[ui.row, { gap: 6 }]}>
-        <Feather name="edit-3" size={15} color="#86350a" />
-        <Text style={styles.warningTitle}>More detail needed for suggestion</Text>
+    {(renderItemEvidence || hasEvidence) && (
+      <View style={{ paddingTop: 4 }}>
+        {renderItemEvidence ? (
+          renderItemEvidence(row.itemId, row.before.mediaIds, row.after.mediaIds)
+        ) : (
+          <View style={{ gap: 6 }}>
+            <EvidenceStrip label="Move-in evidence" mediaIds={row.before.mediaIds} mediaPreview={mediaPreview} />
+            <EvidenceStrip label="Move-out evidence" mediaIds={row.after.mediaIds} mediaPreview={mediaPreview} />
+          </View>
+        )}
       </View>
-      <Text style={ui.body}>{unresolvedPrompt}</Text>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Edit note for ${row.name}`}
-        style={styles.textButton}
-        onPress={() => noteInputRef.current?.focus()}
-      >
-        <Text style={styles.linkText}>Edit note</Text>
-      </Pressable>
-    </View>}
+    )}
 
-    {canLabel && <View style={styles.dividerSection}>
-      <View style={ui.between}>
-        <View style={[ui.row, { gap: 8, flexWrap: 'wrap', flex: 1 }]}>
-          <Text style={styles.sectionLabel}>Final label</Text>
-          {row.finalLabel === null ? (
-            <View style={[styles.badge, { backgroundColor: '#fff0df' }]}>
-              <Text style={[styles.badgeText, { color: '#86350a' }]}>Needs label</Text>
-            </View>
-          ) : decisionState === 'overridden' ? (
-            <View style={[styles.badge, { backgroundColor: '#eaf4ef' }]}>
-              <Text style={[styles.badgeText, { color: teal }]}>Manager override</Text>
-            </View>
-          ) : decisionState === 'confirmed' ? (
-            <View style={[styles.badge, { backgroundColor: '#eaf4ef' }]}>
-              <Text style={[styles.badgeText, { color: teal }]}>Confirmed</Text>
-            </View>
-          ) : (
-            <View style={[styles.badge, { backgroundColor: '#eaf4ef' }]}>
-              <Text style={[styles.badgeText, { color: teal }]}>Selected</Text>
-            </View>
-          )}
+    {row.suggestion && (
+      <View style={[styles.suggestionStrip, row.suggestion.stale && styles.suggestionStale]}>
+        <View style={ui.between}>
+          <Text style={styles.suggestionKicker}>AI SUGGESTION</Text>
+          <Text style={[ui.caption, { fontWeight: '700', color: row.suggestion.stale ? palette.warning : palette.brass }]}>
+            {row.suggestion.stale ? 'Stale'
+              : row.suggestion.value === null ? 'Withheld'
+                : decisionState === 'confirmed' ? 'Confirmed'
+                  : decisionState === 'overridden' ? 'Overridden' : ''}
+          </Text>
         </View>
-        {row.finalLabel !== null && (
+
+        {row.suggestion.stale && (
+          <Text accessibilityRole="alert" style={styles.warningText}>
+            {formatStaleReasons(row.suggestion.staleReasons)}. Review manually or request updated suggestions.
+          </Text>
+        )}
+
+        {row.suggestion.value !== null && (
+          <Text style={ui.body}>
+            Suggested: <Text style={{ fontWeight: '700', color: palette.ink }}>{LABEL_TITLES[row.suggestion.value]}</Text>
+          </Text>
+        )}
+        {!!row.suggestion.reason && <Text style={ui.body}>{row.suggestion.reason}</Text>}
+        <Text style={ui.caption}>
+          {[
+            row.suggestion.source === 'after.note' ? 'From move-out note' : row.suggestion.source,
+            row.suggestion.revision !== null ? `Rev ${row.suggestion.revision}` : null,
+            row.suggestion.model ?? null,
+          ].filter(Boolean).join(' · ') || 'Advisory only'}
+        </Text>
+
+        {!row.suggestion.stale && row.suggestion.value !== null && canLabel && row.finalLabel !== row.suggestion.value && (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Clear label for ${row.name}`}
-            hitSlop={8}
-            onPress={() => onSelectLabel(null)}
-            style={styles.clearLink}
+            accessibilityLabel={`Use suggested label ${LABEL_TITLES[row.suggestion.value]} for ${row.name}`}
+            onPress={onAcceptSuggestion}
+            style={styles.acceptButton}
           >
-            <Text style={styles.mutedLink}>Clear</Text>
+            <Text style={styles.smallSecondaryText}>Use {LABEL_TITLES[row.suggestion.value]}</Text>
           </Pressable>
         )}
       </View>
+    )}
 
-      <View
-        style={styles.labelRow}
-        accessibilityRole="radiogroup"
-        accessibilityLabel={`${row.name} final label`}
-      >
-        {LABELS.map(label => {
-          const active = row.finalLabel === label;
-          return <Pressable
-            key={label}
-            accessibilityRole="radio"
-            accessibilityState={{ checked: active }}
-            accessibilityLabel={`${row.name} label · ${LABEL_TITLES[label]}`}
-            onPress={() => onSelectLabel(label)}
-            style={[styles.labelPill, active && styles.labelPillActive]}
-          >
-            {active && <Feather name="check" size={14} color="white" />}
-            <Text style={[styles.labelText, active && styles.white]}>{LABEL_TITLES[label]}</Text>
-          </Pressable>;
-        })}
+    {!!unresolvedPrompt && (
+      <View style={styles.uninspectedBox}>
+        <Text style={styles.warningTitle}>More detail needed</Text>
+        <Text style={ui.body}>{unresolvedPrompt}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Edit note for ${row.name}`}
+          style={styles.mutedLinkBtn}
+          onPress={() => noteInputRef.current?.focus()}
+        >
+          <Text style={[styles.mutedLink, { color: palette.primary }]}>Edit note</Text>
+        </Pressable>
       </View>
-      <Text style={ui.caption}>
-        {row.finalLabel ? LABEL_DESCRIPTIONS[row.finalLabel] : 'Choose Normal wear, Damage or Maintenance. You decide the final label.'}
-      </Text>
-    </View>}
+    )}
+
+    {canLabel && (
+      <View style={{ gap: 8, paddingTop: 6, borderTopWidth: 1, borderTopColor: palette.lineSoft }}>
+        <View style={ui.between}>
+          <View style={[ui.row, { gap: 8 }]}>
+            <Text style={styles.sectionLabel}>Final label</Text>
+            <Text style={[ui.caption, { fontWeight: '600', color: row.finalLabel === null ? palette.brass : palette.primary }]}>
+              {row.finalLabel === null ? 'Required'
+                : decisionState === 'overridden' ? 'Manager override'
+                  : decisionState === 'confirmed' ? 'Confirmed' : 'Selected'}
+            </Text>
+          </View>
+          {row.finalLabel !== null && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Clear label for ${row.name}`}
+              hitSlop={8}
+              onPress={() => onSelectLabel(null)}
+            >
+              <Text style={styles.mutedLink}>Clear</Text>
+            </Pressable>
+          )}
+        </View>
+
+        <View
+          style={styles.labelRow}
+          accessibilityRole="radiogroup"
+          accessibilityLabel={`${row.name} final label`}
+        >
+          {LABELS.map(label => {
+            const active = row.finalLabel === label;
+            const activeBg = label === 'damage' ? palette.dangerSolid : palette.primary;
+            return <Pressable
+              key={label}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: active }}
+              accessibilityLabel={`${row.name} label · ${LABEL_TITLES[label]}`}
+              onPress={() => onSelectLabel(label)}
+              style={[
+                styles.labelPill,
+                active && { backgroundColor: activeBg, borderColor: activeBg },
+              ]}
+            >
+              <Text style={[styles.labelText, active && { color: '#ffffff', fontWeight: '600' }]}>
+                {LABEL_TITLES[label]}
+              </Text>
+            </Pressable>;
+          })}
+        </View>
+        <Text style={ui.caption}>
+          {row.finalLabel ? LABEL_DESCRIPTIONS[row.finalLabel] : 'You decide the final label.'}
+        </Text>
+      </View>
+    )}
   </View>;
 }
 
@@ -518,7 +550,6 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
   }, [effectiveSuggestions, staleEvidenceReasons]);
   const effectiveRevision = syncedRevision ?? serverRevision ?? draft.revision ?? null;
 
-  // Track active inspection context and monotonic request ID to reject delayed or cross-unit responses.
   const requestSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const latestContextRef = useRef({
@@ -539,7 +570,6 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
     return () => { mountedRef.current = false; };
   }, []);
 
-  // Reset per-inspection transient UI state whenever the active inspection or unit changes.
   useEffect(() => {
     requestSeqRef.current++;
     setRequesting(false);
@@ -591,6 +621,8 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
   const unresolvedDeclineCount = summary.unresolvedDeclineItemIds.length;
   const totalUnresolved = summary.unresolvedOrderItemIds.length;
   const canRequestD5 = draft.kind !== 'move_in' && online && !requesting && unresolvedDeclineCount > 0;
+  const pct = summary.totalItems ? Math.round((100 * ratedCount) / summary.totalItems) : 100;
+  const totalOutcome = Math.max(1, summary.counts.worse + summary.counts.better + summary.counts.same + summary.counts.uncomparable);
 
   function updateSuggestions(next: Record<string, LabelSuggestion>) {
     if (!controlledSuggestions) setLocalSuggestions(next);
@@ -679,7 +711,6 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
     }
   }
 
-  // D5 explicit online action ONLY. Never triggered by mount, Skip AI, draft save or reconnect.
   async function handleRequestSuggestions() {
     if (!online || requesting || draft.kind === 'move_in') return;
     const requestId = ++requestSeqRef.current;
@@ -736,8 +767,6 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
       }
 
       const response = await requester(draft.inspectionId, payload);
-
-      // Re-check mount, request sequence, active inspection and local edits after async return.
       if (!mountedRef.current || requestSeqRef.current !== requestId) return;
 
       const latest = latestContextRef.current;
@@ -798,171 +827,193 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
     }
   }
 
-  return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: '#f6f8f6' }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-    {!hideHeader && <View style={[ui.header, { paddingTop: 6, gap: 6 }]}>
-      <View style={ui.between}>
-        <Pressable accessibilityRole="button" style={[ui.row, styles.headerLink]} onPress={onBack}>
-          <Feather name="arrow-left" size={18} color={teal} />
-          <Text style={styles.linkText}>Back</Text>
-        </Pressable>
-        <View style={ui.row}>
-          <View
-            accessibilityLabel={online ? 'Online' : 'Offline'}
-            style={[styles.statusPill, !online && styles.statusPillOffline]}
-          >
-            <Feather name={online ? 'wifi' : 'wifi-off'} size={13} color={online ? teal : '#86350a'} />
-            <Text style={[styles.statusText, !online && { color: '#86350a' }]}>
-              {online ? 'Online' : 'Offline'}
-            </Text>
-          </View>
-          <Pressable accessibilityRole="button" style={styles.headerLink} onPress={handleSaveDraft}>
-            <Text style={styles.linkText}>Save draft</Text>
+  return <KeyboardAvoidingView style={{ flex: 1, backgroundColor: palette.canvas }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    {!hideHeader && (
+      <View style={styles.header}>
+        <View style={ui.between}>
+          <Pressable accessibilityRole="button" style={styles.headerLink} onPress={onBack}>
+            <Feather name="arrow-left" size={18} color={palette.ink} />
+            <Text style={styles.backText}>Back</Text>
           </Pressable>
+          <View style={ui.row}>
+            <View accessibilityLabel={online ? 'Online' : 'Offline'} style={styles.onlinePill}>
+              <View style={[styles.tinyDot, { backgroundColor: online ? palette.primaryMid : palette.brassSolid }]} />
+              <Text style={styles.onlineText}>{online ? 'Online' : 'Offline'}</Text>
+            </View>
+            <Pressable accessibilityRole="button" style={styles.headerLink} onPress={handleSaveDraft}>
+              <Text style={ui.linkText}>Save draft</Text>
+            </Pressable>
+          </View>
         </View>
+
+        <ProgressTrack />
+
+        <View style={{ gap: 2 }}>
+          <Text style={[ui.kicker, ui.num]}>
+            {unit.building.toUpperCase()} · UNIT {unit.unit} · {unit.moveOutDate ?? 'MOVE-OUT'}
+          </Text>
+          <Text accessibilityRole="header" style={ui.title}>Review inspection</Text>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <View style={ui.between}>
+            <Text accessibilityLiveRegion="polite" style={[styles.progressLabel, ui.num]}>
+              {ratedCount} of {summary.totalItems} rated
+              {draft.kind !== 'move_in' && summary.counts.worse > 0 ? ` · ${unresolvedDeclineCount} to label` : ''}
+            </Text>
+            {!saveFailed && (
+              <View style={[ui.row, { gap: 4 }]}>
+                <Feather name="check" size={12} color={palette.primaryMid} />
+                <Text style={[ui.caption, { color: palette.primaryMid, fontWeight: '600' }]}>Saved</Text>
+              </View>
+            )}
+          </View>
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressFill, { width: `${pct}%` }]} />
+          </View>
+        </View>
+
+        {saveFailed && (
+          <View style={[styles.uninspectedBox, ui.between]}>
+            <Text accessibilityRole="alert" style={[styles.warningText, { flex: 1 }]}>
+              Unsaved edits. Check storage before leaving.
+            </Text>
+            <Pressable accessibilityRole="button" onPress={() => change(draft)}>
+              <Text style={ui.linkText}>Retry save</Text>
+            </Pressable>
+          </View>
+        )}
       </View>
-
-      <Text style={ui.caption}>
-        {unit.building} · Unit {unit.unit} · Move-out {unit.moveOutDate ?? 'Unscheduled'}
-      </Text>
-      <Text style={ui.kicker}>STEP 2 OF 4 · REVIEW</Text>
-      <Text accessibilityRole="header" style={ui.title}>Review inspection</Text>
-
-      <View style={ui.between}>
-        <Text accessibilityLiveRegion="polite" style={ui.body}>
-          {ratedCount}/{summary.totalItems} rated
-          {draft.kind !== 'move_in' && summary.counts.worse > 0
-            ? ` · ${unresolvedDeclineCount} ${unresolvedDeclineCount === 1 ? 'decline' : 'declines'} to label`
-            : ''}
-        </Text>
-        {!saveFailed && <Text style={ui.caption}>Saved locally</Text>}
-      </View>
-
-      <View style={styles.track}>
-        <View style={[styles.fill, { width: `${summary.totalItems ? (100 * ratedCount) / summary.totalItems : 100}%` }]} />
-      </View>
-
-      {saveFailed && <View style={[styles.alertBanner, ui.between]}>
-        <Text accessibilityRole="alert" style={[styles.warningText, { flex: 1 }]}>
-          Unsaved edits. Check storage before leaving.
-        </Text>
-        <Pressable accessibilityRole="button" style={styles.headerLink} onPress={() => change(draft)}>
-          <Text style={styles.linkText}>Retry save</Text>
-        </Pressable>
-      </View>}
-    </View>}
+    )}
 
     <ScrollView
       ref={scrollRef}
       contentContainerStyle={ui.list}
       keyboardShouldPersistTaps="handled"
     >
-      {hideHeader && saveFailed && <View style={[styles.alertBanner, ui.between]}>
-        <Text accessibilityRole="alert" style={[styles.warningText, { flex: 1 }]}>
-          Unsaved edits. Check storage before leaving.
-        </Text>
-        <Pressable accessibilityRole="button" style={styles.headerLink} onPress={() => change(draft)}>
-          <Text style={styles.linkText}>Retry save</Text>
-        </Pressable>
-      </View>}
+      {hideHeader && saveFailed && (
+        <View style={[styles.uninspectedBox, ui.between]}>
+          <Text accessibilityRole="alert" style={[styles.warningText, { flex: 1 }]}>
+            Unsaved edits. Check storage before leaving.
+          </Text>
+          <Pressable accessibilityRole="button" onPress={() => change(draft)}>
+            <Text style={ui.linkText}>Retry save</Text>
+          </Pressable>
+        </View>
+      )}
+
       <View style={ui.card}>
-        <View style={styles.summaryRow}>
-          <View style={[styles.metricChip, { backgroundColor: '#fff0df' }]}>
-            <Text style={[styles.metricText, { color: '#86350a' }]}>Declined · {summary.counts.worse}</Text>
-          </View>
-          <View style={[styles.metricChip, { backgroundColor: '#eaf4ef' }]}>
-            <Text style={[styles.metricText, { color: teal }]}>Improved · {summary.counts.better}</Text>
-          </View>
-          <View style={[styles.metricChip, { backgroundColor: '#e4ece9' }]}>
-            <Text style={[styles.metricText, { color: ink }]}>Same · {summary.counts.same}</Text>
-          </View>
-          <View style={[styles.metricChip, { backgroundColor: '#eef1f0' }]}>
-            <Text style={[styles.metricText, { color: muted }]}>Can't compare · {summary.counts.uncomparable}</Text>
-          </View>
-          {summary.unsafeItemIds.length > 0 && (
-            <View style={[styles.metricChip, { backgroundColor: '#fdeceb' }]}>
-              <Feather name="alert-triangle" size={13} color="#af3426" />
-              <Text style={[styles.metricText, { color: '#af3426' }]}>Unsafe · {summary.unsafeItemIds.length}</Text>
-            </View>
-          )}
+        <View style={ui.between}>
+          <Text style={styles.summaryKicker}>COMPARISON SUMMARY</Text>
+          <Text style={[ui.caption, ui.num]}>{summary.changedCount} changes</Text>
         </View>
 
-        {draft.skippedAI && (
-          <Text style={ui.caption}>
-            Room AI skipped · Manual ratings kept. Note-based label suggestions remain available online.
-          </Text>
+        <View style={styles.stackBar}>
+          {summary.counts.worse > 0 && <View style={[styles.stackSeg, { flex: summary.counts.worse / totalOutcome, backgroundColor: palette.brassSolid }]} />}
+          {summary.counts.better > 0 && <View style={[styles.stackSeg, { flex: summary.counts.better / totalOutcome, backgroundColor: palette.successSolid }]} />}
+          {summary.counts.same > 0 && <View style={[styles.stackSeg, { flex: summary.counts.same / totalOutcome, backgroundColor: palette.lineStrong }]} />}
+          {summary.counts.uncomparable > 0 && <View style={[styles.stackSeg, { flex: summary.counts.uncomparable / totalOutcome, backgroundColor: palette.surfaceMuted }]} />}
+        </View>
+
+        <View style={styles.summaryGrid}>
+          <View style={styles.summaryCell}>
+            <Text style={[styles.summaryCount, ui.num, summary.counts.worse > 0 && { color: palette.brass }]}>
+              {summary.counts.worse}
+            </Text>
+            <Text style={styles.summaryLabel}>Declined</Text>
+          </View>
+          <View style={styles.summarySep} />
+          <View style={styles.summaryCell}>
+            <Text style={[styles.summaryCount, ui.num, summary.counts.better > 0 && { color: palette.success }]}>
+              {summary.counts.better}
+            </Text>
+            <Text style={styles.summaryLabel}>Improved</Text>
+          </View>
+          <View style={styles.summarySep} />
+          <View style={styles.summaryCell}>
+            <Text style={[styles.summaryCount, ui.num]}>{summary.counts.same}</Text>
+            <Text style={styles.summaryLabel}>Same</Text>
+          </View>
+          <View style={styles.summarySep} />
+          <View style={styles.summaryCell}>
+            <Text style={[styles.summaryCount, ui.num, { color: palette.muted }]}>{summary.counts.uncomparable}</Text>
+            <Text style={styles.summaryLabel}>N/A</Text>
+          </View>
+        </View>
+
+        {summary.unsafeItemIds.length > 0 && (
+          <View style={styles.unsafeStrip}>
+            <Feather name="alert-triangle" size={13} color={palette.danger} />
+            <Text style={[styles.unsafeText, ui.num]}>
+              {summary.unsafeItemIds.length} unsafe {summary.unsafeItemIds.length === 1 ? 'item' : 'items'} rated 1/5
+            </Text>
+          </View>
         )}
 
         {totalUnresolved > 0 ? (
           <View style={styles.unresolvedRow}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={ui.heading}>
-                {totalUnresolved} unresolved {totalUnresolved === 1 ? 'item' : 'items'}
-              </Text>
-              <Text style={ui.caption}>
-                {[
-                  unratedCount > 0 ? `${unratedCount} unrated (required to continue)` : null,
-                  unresolvedDeclineCount > 0 ? `${unresolvedDeclineCount} declined without a final label` : null,
-                ].filter(Boolean).join(' · ')}
-              </Text>
-            </View>
+            <Text style={[ui.body, ui.num, { flex: 1 }]}>
+              {totalUnresolved} unresolved
+              {unratedCount > 0 ? ` (${unratedCount} unrated)` : ''}
+            </Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Jump to next unresolved item"
               onPress={jumpToNextUnresolved}
-              style={styles.jumpButton}
+              style={styles.jumpBtn}
             >
-              <Text style={styles.linkText}>Next</Text>
-              <Feather name="arrow-down" size={15} color={teal} />
+              <Text style={ui.linkText}>Next</Text>
+              <Feather name="arrow-down" size={13} color={palette.primary} />
             </Pressable>
           </View>
         ) : (
-          <View style={[ui.row, { gap: 8 }]}>
-            <Feather name="check-circle" size={18} color={teal} />
-            <Text style={[ui.body, { color: teal, fontWeight: '600' }]}>
-              All items rated{draft.kind !== 'move_in' && summary.counts.worse > 0 ? ' and all declines labeled' : ''}.
+          <View style={[ui.row, { gap: 7 }]}>
+            <Feather name="check-circle" size={16} color={palette.primary} />
+            <Text style={[ui.body, { color: palette.primary, fontWeight: '600' }]}>
+              All items rated{draft.kind !== 'move_in' && summary.counts.worse > 0 ? ' and labeled' : ''}.
             </Text>
           </View>
         )}
       </View>
 
-      {draft.kind !== 'move_in' && <View style={ui.card}>
-        <View style={ui.between}>
-          <Text style={ui.heading}>Suggest labels from notes</Text>
-          <Text style={ui.caption}>Optional · D5</Text>
-        </View>
-        <Text style={ui.caption}>
-          {!online
-            ? 'Offline — connect to request suggestions from written notes. Manual labels work offline.'
-            : unresolvedDeclineCount > 0
-              ? `Request label suggestions and reasons for ${unresolvedDeclineCount} unlabeled ${unresolvedDeclineCount === 1 ? 'decline' : 'declines'} using confirmed ratings and notes. No photos required.`
-              : summary.counts.worse > 0
-                ? 'All declined items already have a final label.'
-                : 'No declined items to label yet.'}
-        </Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Suggest labels from notes"
-          accessibilityState={{ disabled: !canRequestD5, busy: requesting }}
-          disabled={!canRequestD5}
-          onPress={handleRequestSuggestions}
-          style={[styles.secondaryAction, !canRequestD5 && styles.buttonDisabled]}
-        >
-          <Feather name="tag" size={16} color={canRequestD5 ? teal : muted} />
-          <Text style={[styles.linkText, !canRequestD5 && { color: muted }]}>
-            {requesting ? 'Requesting suggestions…' : 'Suggest labels from notes'}
+      {draft.kind !== 'move_in' && (
+        <View style={[ui.card, styles.aiCard]}>
+          <View style={ui.between}>
+            <Text style={ui.heading}>Suggest labels from notes</Text>
+            <View style={styles.d5Badge}>
+              <Text style={styles.d5Text}>OPTIONAL · D5</Text>
+            </View>
+          </View>
+          <Text style={ui.caption}>
+            {!online
+              ? 'Offline — connect to request note-based label suggestions.'
+              : unresolvedDeclineCount > 0
+                ? `${unresolvedDeclineCount} declined ${unresolvedDeclineCount === 1 ? 'item needs' : 'items need'} a label. Request suggestions from written notes.`
+                : 'All declined items already have a final label.'}
           </Text>
-        </Pressable>
-        {banner && (
-          <View style={banner.tone === 'error' ? styles.alertBanner : styles.infoBanner}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Suggest labels from notes"
+            accessibilityState={{ disabled: !canRequestD5, busy: requesting }}
+            disabled={!canRequestD5}
+            onPress={handleRequestSuggestions}
+            style={[styles.secondaryAction, !canRequestD5 && { opacity: 0.45 }]}
+          >
+            <Feather name="tag" size={14} color={palette.primary} />
+            <Text style={ui.linkText}>
+              {requesting ? 'Requesting suggestions…' : 'Suggest labels from notes'}
+            </Text>
+          </Pressable>
+          {banner && (
             <Text
               accessibilityRole={banner.tone === 'error' ? 'alert' : 'text'}
-              style={banner.tone === 'error' ? styles.warningText : ui.body}
+              style={banner.tone === 'error' ? styles.warningText : ui.caption}
             >
               {banner.text}
             </Text>
-          </View>
-        )}
-      </View>}
+          )}
+        </View>
+      )}
 
       {model.rooms.length === 0 && (
         <View style={ui.card}>
@@ -985,9 +1036,9 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
             onPress={() => setCollapsedRooms(prev => ({ ...prev, [group.room]: !prev[group.room] }))}
             style={styles.roomHeader}
           >
-            <View style={{ flex: 1, gap: 2 }}>
+            <View style={{ flex: 1, gap: 1 }}>
               <Text accessibilityRole="header" style={styles.roomTitle}>{group.room}</Text>
-              <Text style={ui.caption}>
+              <Text style={[ui.caption, ui.num]}>
                 {[
                   `${group.totalCount} ${group.totalCount === 1 ? 'item' : 'items'}`,
                   group.unratedCount > 0 ? `${group.unratedCount} unrated` : null,
@@ -997,8 +1048,8 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
               </Text>
             </View>
             <View style={ui.row}>
-              {roomDone && <Feather name="check-circle" size={18} color={teal} />}
-              <Feather name={collapsed ? 'chevron-down' : 'chevron-up'} size={18} color={muted} />
+              {roomDone && <Feather name="check-circle" size={16} color={palette.primary} />}
+              <Feather name={collapsed ? 'chevron-down' : 'chevron-up'} size={17} color={palette.mutedSoft} />
             </View>
           </Pressable>
 
@@ -1047,19 +1098,15 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
 
     <View style={styles.footer}>
       {advanceError && (
-        <View style={styles.alertBanner}>
-          <Text accessibilityRole="alert" style={styles.warningText}>{advanceError}</Text>
-        </View>
+        <Text accessibilityRole="alert" style={styles.warningText}>{advanceError}</Text>
       )}
       {!summary.canAdvance && (
         <View style={styles.footerHint}>
-          <Text style={[styles.warningText, { flex: 1 }]}>
-            {unratedCount === 1
-              ? 'Rate the remaining uninspected or pending item to continue.'
-              : `Rate ${unratedCount} remaining items to continue.`}
+          <Text style={[ui.caption, { color: palette.brass, fontWeight: '600', flex: 1 }]}>
+            {unratedCount === 1 ? 'Rate 1 remaining item to continue.' : `Rate ${unratedCount} remaining items to continue.`}
           </Text>
           <Pressable accessibilityRole="button" hitSlop={8} onPress={jumpToNextUnresolved}>
-            <Text style={styles.linkText}>Jump</Text>
+            <Text style={ui.linkText}>Jump</Text>
           </Pressable>
         </View>
       )}
@@ -1070,7 +1117,7 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
           onPress={handleSaveDraft}
           style={styles.draftButton}
         >
-          <Text style={styles.linkText}>Save draft</Text>
+          <Text style={[ui.linkText, { color: palette.body }]}>Save draft</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
@@ -1078,11 +1125,10 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
           accessibilityState={{ disabled: !summary.canAdvance || advancing }}
           disabled={!summary.canAdvance || advancing}
           onPress={handleAdvance}
-          style={[styles.primary, (!summary.canAdvance || advancing) && styles.primaryDisabled]}
+          style={[ui.action, { flex: 1 }, (!summary.canAdvance || advancing) && { opacity: 0.4 }]}
         >
-          <Text style={[ui.heading, styles.white]}>
-            {advancing ? 'Saving…' : 'Save & Next'}
-          </Text>
+          <Text style={ui.actionText}>{advancing ? 'Saving…' : 'Save & Next'}</Text>
+          {!advancing && <Feather name="arrow-right" size={16} color="#ffffff" />}
         </Pressable>
       </View>
     </View>
@@ -1090,137 +1136,484 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
 }
 
 const styles = StyleSheet.create({
-  headerLink: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
-  linkText: { color: teal, fontSize: 15, fontWeight: '600' },
-  mutedLink: { color: muted, fontSize: 14, fontWeight: '600' },
-  white: { color: 'white', textAlign: 'center' },
-  statusPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    backgroundColor: '#eaf4ef', borderRadius: 20, paddingHorizontal: 10, paddingVertical: 5,
+  header: {
+    paddingHorizontal: 18,
+    paddingTop: 8,
+    paddingBottom: 12,
+    gap: 10,
+    backgroundColor: palette.canvas,
   },
-  statusPillOffline: { backgroundColor: '#fff0df' },
-  statusText: { color: teal, fontSize: 12, fontWeight: '700' },
-  track: { height: 5, borderRadius: 3, backgroundColor: line, marginVertical: 2 },
-  fill: { height: 5, borderRadius: 3, backgroundColor: teal },
-  summaryRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  metricChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    borderRadius: 12, paddingHorizontal: 10, paddingVertical: 6,
+  headerLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 38,
   },
-  metricText: { fontSize: 13, fontWeight: '600' },
+  backText: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: palette.ink,
+  },
+  onlinePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.line,
+  },
+  onlineText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: palette.muted,
+  },
+  tinyDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  trackRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingHorizontal: 4,
+    paddingVertical: 4,
+  },
+  trackNode: {
+    alignItems: 'center',
+    gap: 5,
+    width: 52,
+  },
+  trackDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: palette.surface,
+    borderWidth: 1.5,
+    borderColor: palette.lineStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  trackLine: {
+    flex: 1,
+    height: 1.5,
+    backgroundColor: palette.lineStrong,
+    marginTop: 6.25,
+  },
+  trackLabel: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: palette.mutedSoft,
+    letterSpacing: 0.2,
+  },
+  progressLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: palette.body,
+  },
+  progressTrack: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: palette.line,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: palette.primary,
+  },
+  summaryKicker: {
+    fontFamily: fonts.mono,
+    fontSize: 10,
+    fontWeight: '600',
+    color: palette.muted,
+    letterSpacing: 1.0,
+  },
+  stackBar: {
+    flexDirection: 'row',
+    height: 7,
+    borderRadius: 4,
+    overflow: 'hidden',
+    backgroundColor: palette.surfaceMuted,
+    gap: 2,
+  },
+  stackSeg: {
+    height: 7,
+    borderRadius: 2,
+  },
+  summaryGrid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  summarySep: {
+    width: 1,
+    height: 28,
+    backgroundColor: palette.lineSoft,
+  },
+  summaryCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 1,
+  },
+  summaryCount: {
+    fontFamily: fonts.mono,
+    fontSize: 18,
+    fontWeight: '600',
+    color: palette.ink,
+  },
+  summaryLabel: {
+    fontSize: 11,
+    color: palette.muted,
+    fontWeight: '500',
+  },
+  unsafeStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    backgroundColor: palette.dangerSoft,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: palette.dangerBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  unsafeText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: palette.danger,
+  },
   unresolvedRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    paddingTop: 6, borderTopWidth: 1, borderColor: line,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: palette.lineSoft,
   },
-  jumpButton: {
-    flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 44,
-    paddingHorizontal: 14, borderRadius: 12, backgroundColor: '#eaf4ef',
+  jumpBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: palette.primarySoft,
+    borderWidth: 1,
+    borderColor: palette.primaryBorder,
+  },
+  aiCard: {
+    borderLeftWidth: 3,
+    borderLeftColor: palette.brassSolid,
+  },
+  d5Badge: {
+    backgroundColor: palette.brassSoft,
+    borderWidth: 1,
+    borderColor: palette.brassBorder,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  d5Text: {
+    fontFamily: fonts.mono,
+    fontSize: 9.5,
+    fontWeight: '600',
+    color: palette.brass,
+    letterSpacing: 0.7,
   },
   secondaryAction: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    minHeight: 48, borderRadius: 14, borderWidth: 1, borderColor: teal, backgroundColor: '#eaf4ef',
-    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    minHeight: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: palette.primaryBorder,
+    backgroundColor: palette.primarySoft,
+    paddingHorizontal: 14,
   },
-  buttonDisabled: { borderColor: line, backgroundColor: '#eef1f0' },
-  alertBanner: { backgroundColor: '#fff0df', borderRadius: 10, padding: 10, gap: 6 },
-  infoBanner: { backgroundColor: '#eaf4ef', borderRadius: 10, padding: 10, gap: 4 },
   roomHeader: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 4, paddingTop: 10, paddingBottom: 4, minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    paddingTop: 10,
+    minHeight: 42,
   },
-  roomTitle: { fontSize: 19, fontWeight: '700', color: ink },
-  cardUninspected: { borderColor: '#d9984a', borderWidth: 1.5, backgroundColor: '#fffdf9' },
-  cardPending: { borderColor: '#e2c59f' },
-  cardFocused: { borderColor: teal, borderWidth: 2 },
-  badge: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4,
+  roomTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: palette.ink,
+    letterSpacing: -0.25,
   },
-  badgeText: { fontSize: 12, fontWeight: '700' },
+  cardUninspected: {
+    borderLeftWidth: 3,
+    borderLeftColor: palette.brassSolid,
+  },
+  cardUnsafe: {
+    borderLeftWidth: 3,
+    borderLeftColor: palette.dangerSolid,
+  },
+  cardFocused: {
+    borderColor: palette.primary,
+    borderWidth: 1.5,
+  },
   uninspectedBox: {
-    backgroundColor: '#fff0df', borderRadius: 12, padding: 12, gap: 8,
+    borderLeftWidth: 2,
+    borderLeftColor: palette.brassSolid,
+    backgroundColor: palette.brassSoft,
+    borderRadius: 8,
+    padding: 11,
+    gap: 6,
   },
-  pendingBox: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: '#fff7ec', borderRadius: 10, padding: 10,
+  historyStrip: {
+    borderLeftWidth: 2,
+    borderLeftColor: palette.lineStrong,
+    paddingLeft: 10,
+    gap: 2,
   },
-  historyBox: {
-    backgroundColor: '#f3f6f5', borderRadius: 10, padding: 10, gap: 4,
+  compareStrip: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: palette.lineSoft,
+    paddingVertical: 10,
+    gap: 12,
   },
-  baselineBox: {
-    backgroundColor: '#f6f8f6', borderRadius: 10, padding: 10, gap: 4,
+  compareCol: {
+    flex: 1,
+    gap: 4,
   },
-  sectionLabel: { fontSize: 13, fontWeight: '700', color: ink, letterSpacing: 0.2 },
-  warningTitle: { color: '#86350a', fontSize: 14, fontWeight: '700' },
-  warningText: { color: '#86350a', fontSize: 14, fontWeight: '600', lineHeight: 20 },
-  inlineActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 2 },
+  compareDivider: {
+    width: 1,
+    backgroundColor: palette.line,
+  },
+  compareLabel: {
+    fontFamily: fonts.mono,
+    fontSize: 9.5,
+    fontWeight: '600',
+    color: palette.mutedSoft,
+    letterSpacing: 0.8,
+  },
+  compareScore: {
+    fontFamily: fonts.mono,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: palette.ink,
+  },
+  pip: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 3.25,
+  },
+  sectionLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: palette.ink,
+  },
+  warningTitle: {
+    color: palette.warning,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  warningText: {
+    color: palette.warning,
+    fontSize: 12.5,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  inlineActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 2,
+  },
   smallPrimary: {
-    backgroundColor: teal, borderRadius: 10, paddingHorizontal: 14, minHeight: 44,
-    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: palette.primary,
+    borderRadius: 9,
+    paddingHorizontal: 14,
+    minHeight: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  smallPrimaryActive: { backgroundColor: '#004e40' },
-  smallPrimaryText: { color: 'white', fontSize: 14, fontWeight: '700' },
+  smallPrimaryText: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   smallSecondary: {
-    borderRadius: 10, borderWidth: 1, borderColor: teal, backgroundColor: 'white',
-    paddingHorizontal: 14, minHeight: 44, alignItems: 'center', justifyContent: 'center',
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: palette.line,
+    backgroundColor: palette.surface,
+    paddingHorizontal: 12,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
   },
-  scores: { flexDirection: 'row', gap: 6 },
+  smallSecondaryText: {
+    color: palette.ink,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  scores: {
+    flexDirection: 'row',
+    gap: 6,
+  },
   score: {
-    flex: 1, alignItems: 'center', justifyContent: 'center',
-    minHeight: 46, borderRadius: 12, backgroundColor: '#e4ece9',
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 50,
+    borderRadius: 12,
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.line,
+    gap: 1,
   },
-  scoreSelected: { backgroundColor: teal },
-  scoreUnsafeSelected: { backgroundColor: '#af3426' },
-  noteInput: { paddingVertical: 10, fontSize: 15, color: ink, minHeight: 48, textAlignVertical: 'top' },
-  textButton: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
-  clearLink: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 4 },
-  dividerSection: { borderTopWidth: 1, borderColor: line, paddingTop: 10, gap: 8 },
-  evidenceGroup: { gap: 6 },
-  evidenceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  scoreNum: {
+    fontFamily: fonts.mono,
+    fontSize: 15,
+    fontWeight: '600',
+    color: palette.ink,
+  },
+  scoreSub: {
+    fontSize: 9.5,
+    fontWeight: '600',
+    color: palette.muted,
+  },
+  noteInput: {
+    paddingVertical: 10,
+    fontSize: 14,
+    color: palette.ink,
+    minHeight: 44,
+    textAlignVertical: 'top',
+  },
+  mutedLinkBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 30,
+    alignSelf: 'flex-start',
+  },
+  mutedLink: {
+    color: palette.muted,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  evidenceRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
   evidenceChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    backgroundColor: '#f3f6f5', borderRadius: 10, borderWidth: 1, borderColor: line,
-    paddingHorizontal: 10, paddingVertical: 6, maxWidth: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: palette.canvas,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: palette.line,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    maxWidth: '100%',
   },
-  thumb: { width: 28, height: 28, borderRadius: 6, backgroundColor: line },
-  evidenceText: { fontSize: 13, color: ink, flexShrink: 1 },
-  suggestionBox: {
-    backgroundColor: '#f3f9f6', borderRadius: 12, borderWidth: 1, borderColor: '#c7dfd5',
-    padding: 12, gap: 6,
+  thumb: {
+    width: 26,
+    height: 26,
+    borderRadius: 4,
+    backgroundColor: palette.line,
   },
-  suggestionStale: { backgroundColor: '#fff7ec', borderColor: '#e0b072' },
+  evidenceText: {
+    fontSize: 12.5,
+    color: palette.ink,
+    flexShrink: 1,
+  },
+  suggestionStrip: {
+    borderLeftWidth: 2.5,
+    borderLeftColor: palette.brassSolid,
+    backgroundColor: palette.brassSoft,
+    padding: 12,
+    gap: 5,
+    borderTopRightRadius: 10,
+    borderBottomRightRadius: 10,
+  },
+  suggestionStale: {
+    backgroundColor: palette.canvas,
+    borderLeftColor: palette.mutedSoft,
+  },
+  suggestionKicker: {
+    fontFamily: fonts.mono,
+    fontSize: 9.5,
+    fontWeight: '600',
+    color: palette.brass,
+    letterSpacing: 0.9,
+  },
   acceptButton: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
-    backgroundColor: 'white', borderWidth: 1, borderColor: teal,
-    borderRadius: 10, paddingHorizontal: 12, minHeight: 44, marginTop: 2,
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderColor: palette.brassBorder,
+    backgroundColor: palette.surface,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    minHeight: 34,
+    justifyContent: 'center',
+    marginTop: 2,
+    ...shadowCard,
   },
-  promptBox: {
-    backgroundColor: '#fff7ec', borderRadius: 12, borderWidth: 1, borderColor: '#e0b072',
-    padding: 12, gap: 6,
+  labelRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
   },
-  labelRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   labelPill: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    borderRadius: 24, backgroundColor: '#e4ece9', paddingHorizontal: 14, minHeight: 44,
+    borderRadius: 999,
+    backgroundColor: palette.canvas,
+    borderWidth: 1,
+    borderColor: palette.line,
+    paddingHorizontal: 13,
+    minHeight: 37,
+    justifyContent: 'center',
   },
-  labelPillActive: { backgroundColor: teal },
-  labelText: { fontSize: 14, fontWeight: '600', color: ink },
+  labelText: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: palette.body,
+  },
   footer: {
-    backgroundColor: 'white', borderTopWidth: 1, borderColor: line,
-    paddingHorizontal: 18, paddingTop: 10, paddingBottom: 14, gap: 8,
+    backgroundColor: palette.surface,
+    borderTopWidth: 1,
+    borderColor: palette.line,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 14,
+    gap: 8,
+    ...shadowBar,
   },
   footerHint: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: '#fff0df', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: palette.brassSoft,
+    borderRadius: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
   },
-  footerActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  footerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   draftButton: {
-    minHeight: 50, paddingHorizontal: 16, borderRadius: 14,
-    borderWidth: 1, borderColor: line, justifyContent: 'center', alignItems: 'center',
+    minHeight: 48,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: palette.line,
+    backgroundColor: palette.surface,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  primary: {
-    flex: 1, backgroundColor: teal, borderRadius: 14, padding: 12, minHeight: 50,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  primaryDisabled: { backgroundColor: '#9eb2ae' },
 });

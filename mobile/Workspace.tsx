@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AppState, BackHandler, Linking, Platform, Pressable, ScrollView, Text, TextInput, View,
+  AppState, BackHandler, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import * as Picker from 'expo-image-picker';
-import { apiOrigin, Task, Unit } from './data';
+import Feather from '@expo/vector-icons/Feather';
+import { apiOrigin, shortDate, Task, Unit } from './data';
 import { alerts, deviceStores, enableAlerts, listenAlerts, listenNetwork, readUri, settings } from './native';
 import { emailApi, workApi } from './api';
 import {
@@ -13,7 +14,7 @@ import {
 import { createWorkSession, WorkSnapshot, WorkUnit } from './work';
 import type { OutboxOperation, StoredInspection, StoredUnit, StoredWorkOrder } from './storage';
 import type { SyncStatus } from './sync';
-import { ink, muted, ui } from './theme';
+import { fonts, palette, ratingTone, roomIcon, shadowCard, ui } from './theme';
 import Contractors, { Contractor } from './Contractors';
 import Thread, { ReplyThread } from './Thread';
 import Email from './Email';
@@ -129,9 +130,13 @@ export function Action({ label, run, primary, disabled }: {
   label: string; run: () => void; primary?: boolean; disabled?: boolean;
 }) {
   return <Pressable accessibilityRole="button" disabled={disabled} accessibilityState={{ disabled }}
-    style={[primary ? ui.action : ui.pill, { minHeight: 44, justifyContent: 'center', opacity: disabled ? 0.5 : 1 }]}
+    style={({ pressed }) => [
+      primary ? ui.action : styles.secondaryAction,
+      disabled && { opacity: 0.45 },
+      pressed && !disabled && (primary ? { backgroundColor: palette.primaryPressed } : { backgroundColor: palette.surfacePressed }),
+    ]}
     onPress={run}>
-    <Text style={[ui.actionText, { textAlign: 'center' }, primary && { color: 'white' }]}>{label}</Text>
+    <Text style={[primary ? ui.actionText : ui.linkText, { textAlign: 'center' }]}>{label}</Text>
   </Pressable>;
 }
 
@@ -142,14 +147,39 @@ export function useBack(back: () => void) {
   }, [back]);
 }
 
-function Panel({ title, back, children }: { title: string; back: () => void; children: React.ReactNode }) {
+function Panel({ title, subtitle, back, children }: {
+  title: string; subtitle?: string; back: () => void; children: React.ReactNode;
+}) {
   return <>
-    <View style={ui.header}>
-      <View style={ui.row}><Action label="Back" run={back} />
-        <Text accessibilityRole="header" style={[ui.heading, { flex: 1 }]}>{title}</Text></View>
+    <View style={styles.topBar}>
+      <Pressable accessibilityRole="button" onPress={back} style={styles.backBtn}>
+        <Feather name="arrow-left" size={18} color={palette.ink} />
+        <Text style={styles.backText}>Back</Text>
+      </Pressable>
+      <Text accessibilityRole="header" style={styles.navTitle} numberOfLines={1}>{subtitle ?? title}</Text>
     </View>
-    <ScrollView contentContainerStyle={ui.list} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+    <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">{children}</ScrollView>
   </>;
+}
+
+function RatingPips({ score }: { score: number | null }) {
+  const tone = ratingTone(score);
+  return <View style={[ui.row, { gap: 4 }]}>
+    <View style={{ flexDirection: 'row', gap: 3 }}>
+      {[1, 2, 3, 4, 5].map(n => (
+        <View
+          key={n}
+          style={[
+            styles.pip,
+            score !== null && n <= score ? { backgroundColor: tone.solid } : { backgroundColor: palette.line },
+          ]}
+        />
+      ))}
+    </View>
+    <Text style={[styles.pipText, ui.num, { color: score === null ? palette.muted : tone.fg }]}>
+      {score === null ? '—' : `${score}/5`}
+    </Text>
+  </View>;
 }
 
 export function SyncPanel({ app, back }: { app: Runtime; back: () => void }) {
@@ -167,9 +197,17 @@ export function SyncPanel({ app, back }: { app: Runtime; back: () => void }) {
     finally { setBusy(false); }
   }
   return <Panel title="Sync and reminders" back={back}>
+    <Text accessibilityRole="header" style={ui.title}>Sync and reminders</Text>
     <View style={ui.card}>
-      <Text style={ui.heading}>{app.online ? 'Online' : 'Offline'} · {outbox.length} queued</Text>
-      <Text style={ui.caption}>{status.lastSyncAt ? 'Last sync ' + new Date(status.lastSyncAt).toLocaleString() : 'No completed sync yet'}</Text>
+      <View style={ui.between}>
+        <View style={[ui.row, { gap: 7 }]}>
+          <View style={[styles.statusDot, { backgroundColor: app.online ? palette.successSolid : palette.warningSolid }]} />
+          <Text style={[ui.heading, ui.num]}>{app.online ? 'Online' : 'Offline'} · {outbox.length} queued</Text>
+        </View>
+      </View>
+      <Text style={[ui.caption, ui.num]}>
+        {status.lastSyncAt ? 'Last sync ' + new Date(status.lastSyncAt).toLocaleString() : 'No completed sync yet'}
+      </Text>
       {!!status.lastSyncError && <Text style={ui.warning}>Could not retrieve all updates. Check that the API supports sync.</Text>}
       {!!status.missingMediaCount && <Text style={ui.warning}>{status.missingMediaCount} evidence files missing locally.</Text>}
       <Action primary label="Sync now" disabled={busy || status.syncing} run={() => run(async () => {
@@ -179,9 +217,9 @@ export function SyncPanel({ app, back }: { app: Runtime; back: () => void }) {
       })} />
     </View>
     {!!message && <Text accessibilityRole="alert" style={ui.warning}>{message}</Text>}
-    {outbox.map(op => <View style={ui.card} key={op.operationId}>
+    {outbox.map(op => <View style={[ui.card, op.status === 'conflict' && styles.urgentBorder]} key={op.operationId}>
       <Text style={ui.heading}>{op.kind.replaceAll('_', ' ')} · {op.status}</Text>
-      <Text style={ui.caption}>{op.unitId ?? op.entityId}</Text>
+      <Text style={[ui.caption, ui.num]}>{op.unitId ?? op.entityId}</Text>
       {op.status === 'conflict' && <>
         <Text style={ui.warning}>Keeping the server copy discards your local edits and any provisional finish. Keeping your copy retries your edits against the server revision.</Text>
         {(['keep_local', 'accept_server'] as const).map(choice => <Action key={choice} disabled={busy || !app.online}
@@ -204,7 +242,7 @@ export function SyncPanel({ app, back }: { app: Runtime; back: () => void }) {
 
 function Field({ label, value, change }: { label: string; value: string; change: (value: string) => void }) {
   return <TextInput accessibilityLabel={label} placeholder={label} value={value} onChangeText={change}
-    placeholderTextColor={muted} style={[ui.field, { minHeight: 48, color: ink }]} />;
+    placeholderTextColor={palette.mutedSoft} style={[ui.field, { minHeight: 46, color: palette.ink, fontSize: 14.5 }]} />;
 }
 
 type UnitProps = { app: Runtime; unit: WorkUnit; navigate: Navigate };
@@ -247,10 +285,11 @@ export function UnitPanel({ app, unit, navigate }: UnitProps) {
   });
   const isTodo = editing === 'new' || editing?.kind === 'To-do';
   const items = detail?.items ?? [];
+  const rooms = Array.from(new Set(items.map(item => item.room)));
   const replies = unit.events?.filter(e => e.reply?.threadId && !e.reply.replyId.startsWith('quote-reply:'));
   const history = app.snapshot.history.filter(event => event.unitId === unitId);
   const link = detail?.inspectionId && settings.getItem(reportKey(detail.inspectionId));
-  return <Panel title={unit.building + ' · ' + unit.unit} back={back}>
+  return <Panel title={unit.building + ' · ' + unit.unit} subtitle={unit.building} back={back}>
     {!!message && <Text accessibilityRole="alert" style={ui.warning}>{message}</Text>}
     {editing ? <View style={ui.card}>
       <Text style={ui.heading}>{isTodo ? 'To-do' : 'Reschedule ' + editing.kind}</Text>
@@ -265,67 +304,208 @@ export function UnitPanel({ app, unit, navigate }: UnitProps) {
         run={() => commit(() => session.deleteTodo(unitId, editing.taskId))} />}
       <Action label="Cancel" run={() => edit(undefined)} />
     </View> : <>
-      <View style={ui.card}>
-        <Text style={ui.heading}>Unit {unit.unit}</Text>
-        <Text style={ui.body}>{unit.stage}</Text>
-        <Text style={ui.caption}>Move-in {unit.moveInDate} · Move-out {unit.moveOutDate ?? 'Unscheduled'}</Text>
-        {!!link && link.startsWith(apiOrigin() + '/v1/inspections/') && <Action label="Download saved report"
-          run={() => Linking.openURL(link).catch(() => setMessage('Report unavailable.'))} />}
+      <View style={styles.heroCard}>
+        <View style={styles.heroGlow} pointerEvents="none" />
+        <View style={ui.between}>
+          <Text style={styles.heroKicker}>{unit.building.toUpperCase()}</Text>
+          <View style={styles.heroStagePill}>
+            <Text style={styles.heroStageText}>{unit.stage}</Text>
+          </View>
+        </View>
+        <View style={{ gap: 3 }}>
+          <Text accessibilityRole="header" style={styles.heroTitle}>Unit {unit.unit}</Text>
+          <Text style={styles.heroSub}>
+            {items.length ? `${rooms.length} rooms · ${items.length} checklist items` : 'Checklist synced on demand'}
+          </Text>
+        </View>
+        <View style={styles.timeline}>
+          <View style={styles.timelineEnd}>
+            <Text style={styles.tlLabel}>MOVE-IN</Text>
+            <Text style={[styles.tlDate, ui.num]}>{shortDate(unit.moveInDate)}</Text>
+            <Text style={[styles.tlYear, ui.num]}>{unit.moveInDate.slice(0, 4)}</Text>
+          </View>
+          <View style={styles.tlBridge}>
+            <View style={styles.tlDotFilled} />
+            <View style={styles.tlLine} />
+            <View style={unit.moveOutDate ? styles.tlDotBrass : styles.tlDotEmpty} />
+          </View>
+          <View style={[styles.timelineEnd, { alignItems: 'flex-end' }]}>
+            <Text style={styles.tlLabel}>MOVE-OUT</Text>
+            <Text style={[styles.tlDate, ui.num]}>
+              {unit.moveOutDate ? shortDate(unit.moveOutDate) : 'TBD'}
+            </Text>
+            <Text style={[styles.tlYear, ui.num]}>
+              {unit.moveOutDate ? unit.moveOutDate.slice(0, 4) : 'Unscheduled'}
+            </Text>
+          </View>
+        </View>
       </View>
-      {unit.tasks.map(t => {
-        const move = t.kind === 'Move-in' || t.kind === 'Move-out';
-        return <View key={t.taskId} style={ui.card}>
-          <Text style={ui.kicker}>{t.kind.toUpperCase()} · {t.due ?? 'No due date'}</Text>
-          <Text style={ui.heading}>{t.description}</Text>
-          <Text style={ui.caption}>{t.status}</Text>
-          {move && t.status === 'Open' && (() => {
-            const kind = t.kind === 'Move-in' ? 'move_in' : 'move_out';
-            const resuming = activeKind === kind;
-            return <>
-              {detail && (resuming || items.length > 0) ? <Action primary disabled={busy}
-                label={(resuming ? 'Resume ' : 'Start ') + t.kind.toLowerCase()} run={() => run(async () => {
-                  const current = await repo.getUnit(unitId);
-                  if (!current) throw new Error();
-                  const state = await openVisit(app, current, kind);
-                  navigate({ screen: 'visit', unit: current, state });
-                })} /> : <Text style={ui.caption}>{detail ? 'Connect to load this checklist.' : 'Loading checklist…'}</Text>}
-              <Action label="Reschedule" run={() => start(t)} />
-            </>;
-          })()}
-          {t.kind === 'To-do' && <>
-            <Action label="Edit to-do" run={() => start(t)} />
-            <Action label={t.status === 'Completed' ? 'Reopen to-do' : 'Complete to-do'} disabled={busy}
-              run={() => commit(() => session.saveTodo(unitId, t.taskId, t.description, t.due, t.status !== 'Completed'))} />
-          </>}
-          {t.status === 'Pending contractor contact' && <Action label="Choose contractor" run={() => run(async () => {
-            const order = (await repo.listWorkOrders(unitId)).find(o => o.workOrderId === t.taskId);
-            if (!order) { setMessage('This sample task has no editable order.'); return; }
-            navigate({ screen: 'picker', unitId, inspectionId: order.inspectionId });
-          })} />}
-          {t.quote && <Text style={ui.body}>{t.quote.reply}</Text>}
-        </View>;
-      })}
-      <Action label="Add to-do" run={() => start('new')} />
-      {replies?.map(({ reply }) => <Action key={reply!.replyId} label={reply!.subject || 'Open reply'}
-        run={() => navigate({ screen: 'thread', unitId, threadId: reply!.threadId!, replyId: reply!.replyId })} />)}
-      <Text style={ui.heading}>Inspection history</Text>
-      {Array.from(new Set(items.map(item => item.room))).map(room => <View style={ui.card} key={room}>
-        <Pressable style={[ui.between, { minHeight: 48 }]} accessibilityRole="button"
-          accessibilityState={{ expanded: expanded === room }} onPress={() => expand(room === expanded ? '' : room)}>
-          <Text style={ui.heading}>{room}</Text><Text style={ui.actionText}>{room === expanded ? '−' : '+'}</Text>
-        </Pressable>
-        {room === expanded && items.filter(item => item.room === room).map(item => <View key={item.itemId}>
-          <Text style={ui.heading}>{item.name}</Text>
-          <Text style={ui.body}>Move-in · {item.rating ? item.rating + '/5' : 'Not inspected'}</Text>
-          <Text style={ui.caption}>{[item.ageAtMoveIn, item.note].filter(Boolean).join(' · ')}</Text>
-          {item.moveOut && <Text style={ui.body}>Move-out · {item.moveOut.rating ?? 'Not inspected'} {item.moveOut.note}</Text>}
-        </View>)}
-      </View>)}
-      {!!history.length && <Text style={ui.heading}>Work history</Text>}
-      {history.slice().reverse().map(event => <View key={event.cursor} style={ui.card}>
-        <Text style={ui.heading}>{event.task.description}</Text>
-        <Text style={ui.body}>{event.task.status} · {new Date(event.occurredAt).toLocaleDateString()}</Text>
-      </View>)}
+
+      {!!link && link.startsWith(apiOrigin() + '/v1/inspections/') && (
+        <Action label="Download saved report"
+          run={() => Linking.openURL(link).catch(() => setMessage('Report unavailable.'))} />
+      )}
+
+      <View style={styles.section}>
+        <View style={ui.between}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Open work</Text>
+          <Pressable accessibilityRole="button" onPress={() => start('new')} style={styles.addTodoLink}>
+            <Feather name="plus" size={14} color={palette.primary} />
+            <Text style={ui.linkText}>Add to-do</Text>
+          </Pressable>
+        </View>
+        {unit.tasks.map(t => {
+          const move = t.kind === 'Move-in' || t.kind === 'Move-out';
+          const isUrgent = t.priority === 'Urgent' || t.priority === 'Unsafe';
+          return <View key={t.taskId} style={[ui.card, isUrgent && styles.urgentBorder]}>
+            <View style={ui.between}>
+              <View style={[ui.badge, {
+                backgroundColor: isUrgent ? palette.dangerSoft : move ? palette.primarySoft : palette.surfaceSubtle,
+              }]}>
+                {isUrgent && <View style={[styles.smallDot, { backgroundColor: palette.danger }]} />}
+                <Text style={[ui.badgeText, {
+                  color: isUrgent ? palette.danger : move ? palette.primary : palette.body,
+                }]}>
+                  {isUrgent ? 'UNSAFE · ' : ''}{t.kind.toUpperCase()}
+                </Text>
+              </View>
+              <Text style={[ui.caption, ui.num]}>{t.due ? `Due ${shortDate(t.due)}` : 'Undated'}</Text>
+            </View>
+            <View style={{ gap: 2 }}>
+              <Text style={ui.heading}>{t.description}</Text>
+              <Text style={ui.caption}>{t.status}</Text>
+            </View>
+            {move && t.status === 'Open' && (() => {
+              const kind = t.kind === 'Move-in' ? 'move_in' : 'move_out';
+              const resuming = activeKind === kind;
+              return <View style={{ gap: 8, marginTop: 2 }}>
+                {detail && (resuming || items.length > 0) ? <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  style={({ pressed }) => [
+                    ui.action,
+                    busy && { opacity: 0.45 },
+                    pressed && { backgroundColor: palette.primaryPressed },
+                  ]}
+                  onPress={() => run(async () => {
+                    const current = await repo.getUnit(unitId);
+                    if (!current) throw new Error();
+                    const state = await openVisit(app, current, kind);
+                    navigate({ screen: 'visit', unit: current, state });
+                  })}
+                >
+                  <Text style={ui.actionText}>{(resuming ? 'Resume ' : 'Start ') + t.kind.toLowerCase()}</Text>
+                  <Feather name="arrow-right" size={16} color="#ffffff" />
+                </Pressable> : <Text style={ui.caption}>{detail ? 'Connect to load this checklist.' : 'Loading checklist…'}</Text>}
+                <Action label="Reschedule" run={() => start(t)} />
+              </View>;
+            })()}
+            {t.kind === 'To-do' && <View style={[ui.row, { gap: 8 }]}>
+              <View style={{ flex: 1 }}><Action label="Edit to-do" run={() => start(t)} /></View>
+              <View style={{ flex: 1 }}><Action label={t.status === 'Completed' ? 'Reopen to-do' : 'Complete to-do'} disabled={busy}
+                run={() => commit(() => session.saveTodo(unitId, t.taskId, t.description, t.due, t.status !== 'Completed'))} /></View>
+            </View>}
+            {t.status === 'Pending contractor contact' && <Action primary label="Choose contractor" run={() => run(async () => {
+              const order = (await repo.listWorkOrders(unitId)).find(o => o.workOrderId === t.taskId);
+              if (!order) { setMessage('This sample task has no editable order.'); return; }
+              navigate({ screen: 'picker', unitId, inspectionId: order.inspectionId });
+            })} />}
+            {t.quote && (
+              <View style={styles.quoteBlock}>
+                <View style={ui.between}>
+                  <Text style={styles.quoteKicker}>CONTRACTOR QUOTE</Text>
+                  <Text style={[styles.quoteAmt, ui.num]}>
+                    ${(t.quote.cents / 100).toLocaleString('en-CA', { maximumFractionDigits: 0 })} CAD
+                  </Text>
+                </View>
+                <Text style={ui.body}>{t.quote.reply}</Text>
+              </View>
+            )}
+          </View>;
+        })}
+      </View>
+
+      {!!replies?.length && (
+        <View style={styles.section}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Contractor replies</Text>
+          {replies.map(({ reply }) => <Action key={reply!.replyId} label={reply!.subject || 'Open reply'}
+            run={() => navigate({ screen: 'thread', unitId, threadId: reply!.threadId!, replyId: reply!.replyId })} />)}
+        </View>
+      )}
+
+      <View style={styles.section}>
+        <View style={ui.between}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Inspection history</Text>
+          {!!items.length && <Text style={[ui.caption, ui.num]}>{rooms.length} rooms · {items.length} items</Text>}
+        </View>
+        {rooms.length > 0 && (
+          <View style={styles.roomGroup}>
+            {rooms.map((room, rIndex) => {
+              const open = room === expanded;
+              const group = items.filter(item => item.room === room);
+              const flagged = group.some(item => item.rating === 1 || item.moveOut?.rating === 1);
+              return <View key={room}>
+                {rIndex > 0 && <View style={styles.roomDivider} />}
+                <Pressable
+                  style={({ pressed }) => [styles.roomRow, pressed && { backgroundColor: palette.surfacePressed }]}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: open }}
+                  onPress={() => expand(open ? '' : room)}
+                >
+                  <View style={[styles.roomIconWrap, flagged && styles.roomIconFlagged]}>
+                    <Feather name={roomIcon(room)} size={15} color={flagged ? palette.danger : palette.primary} />
+                  </View>
+                  <View style={{ flex: 1, gap: 1 }}>
+                    <Text style={ui.heading}>{room}</Text>
+                    <Text style={[ui.caption, ui.num]}>
+                      {group.length} {group.length === 1 ? 'item' : 'items'}{flagged ? ' · unsafe noted' : ''}
+                    </Text>
+                  </View>
+                  <Feather name={open ? 'chevron-up' : 'chevron-down'} size={16} color={palette.mutedSoft} />
+                </Pressable>
+                {open && (
+                  <View style={styles.itemsWrap}>
+                    {group.map((item, iIndex) => (
+                      <View key={item.itemId} style={[styles.itemRow, iIndex > 0 && styles.itemDivider]}>
+                        <View style={ui.between}>
+                          <Text style={[styles.itemName, { flex: 1 }]}>{item.name}</Text>
+                          {!!item.ageAtMoveIn && <Text style={[ui.caption, { fontSize: 11.5 }]}>{item.ageAtMoveIn}</Text>}
+                        </View>
+                        <View style={styles.itemRatings}>
+                          <View style={styles.ratingCol}>
+                            <Text style={styles.metaLabel}>Move-in</Text>
+                            <RatingPips score={item.rating} />
+                            {item.rating === null && <Text style={ui.caption}>Not inspected</Text>}
+                            {!!item.note && <Text style={ui.caption}>{item.note}</Text>}
+                          </View>
+                          {item.moveOut && (
+                            <View style={styles.ratingCol}>
+                              <Text style={styles.metaLabel}>Move-out</Text>
+                              <RatingPips score={item.moveOut.rating} />
+                              {item.moveOut.rating === null && <Text style={ui.caption}>Not inspected</Text>}
+                              {!!item.moveOut.note && <Text style={ui.caption}>{item.moveOut.note}</Text>}
+                            </View>
+                          )}
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </View>;
+            })}
+          </View>
+        )}
+      </View>
+
+      {!!history.length && (
+        <View style={styles.section}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>Work history</Text>
+          {history.slice().reverse().map(event => <View key={event.cursor} style={ui.card}>
+            <Text style={ui.heading}>{event.task.description}</Text>
+            <Text style={[ui.caption, ui.num]}>{event.task.status} · {new Date(event.occurredAt).toLocaleDateString()}</Text>
+          </View>)}
+        </View>
+      )}
     </>}
   </Panel>;
 }
@@ -405,7 +585,7 @@ export function ReplyPanel({ app, route, back }: {
     <Action label="Retry" run={() => setRetry(n => n + 1)} />
   </Panel>;
   return <>
-    {!!issue && <Text style={ui.warning}>{issue}</Text>}
+    {!!issue && <Text style={[ui.warning, { paddingHorizontal: 18, paddingTop: 8 }]}>{issue}</Text>}
     <Thread key={threadId + ':' + thread.revision} thread={thread} initialReplyId={replyId}
       online={app.online && !issue} onBack={back} newOperationId={randomUUID} onAnalyze={workApi.analyze}
       onSave={async (key, request) => {
@@ -539,9 +719,9 @@ function Composer({ app, order, unit, contractor, ready, back, exit }: {
         attachments: draft.attachments.map(({ previewUri, ...file }) => file) }));
     } catch { setIssue('Check device storage before leaving this draft.'); }
   }
-  if (!initial || initial.orderId !== order.workOrderId) return <Panel title="Email" back={back}><Text>{issue || 'Preparing email…'}</Text></Panel>;
+  if (!initial || initial.orderId !== order.workOrderId) return <Panel title="Email" back={back}><Text style={ui.body}>{issue || 'Preparing email…'}</Text></Panel>;
   return <>
-    {!!issue && <Text style={ui.warning}>{issue}</Text>}
+    {!!issue && <Text style={[ui.warning, { paddingHorizontal: 18, paddingTop: 8 }]}>{issue}</Text>}
     <Email key={order.workOrderId} workOrder={order} contractor={contractor}
       unitLabel={unit.building + ' · ' + unit.unit} initialDraft={initial.draft} initialAttachments={initial.photos}
       online={online} savedState={!ready ? 'Order or contact pending sync' : 'Save before AI or Send'}
@@ -574,3 +754,304 @@ function Composer({ app, order, unit, contractor, ready, back, exit }: {
       onSent={() => { void app.sync().catch(() => {}); exit(); }} />
   </>;
 }
+
+const styles = StyleSheet.create({
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 6,
+    backgroundColor: palette.canvas,
+    gap: 10,
+  },
+  backBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 40,
+    paddingHorizontal: 4,
+  },
+  backText: {
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: palette.ink,
+  },
+  navTitle: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: palette.muted,
+    paddingHorizontal: 4,
+    flexShrink: 1,
+  },
+  scroll: {
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    paddingBottom: 38,
+    gap: 18,
+  },
+  secondaryAction: {
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: palette.primaryBorder,
+    backgroundColor: palette.primarySoft,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  heroCard: {
+    position: 'relative',
+    overflow: 'hidden',
+    backgroundColor: '#120c10',
+    borderRadius: 22,
+    padding: 20,
+    gap: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    ...Platform.select({
+      web: {
+        backgroundImage: 'linear-gradient(148deg, #2d1822 0%, #120c10 52%, #3a1724 100%)',
+        boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.15), 0 16px 32px rgba(18, 12, 16, 0.24), 0 4px 10px rgba(122, 31, 53, 0.12)',
+      } as object,
+      default: {
+        shadowColor: '#120c10',
+        shadowOffset: { width: 0, height: 10 },
+        shadowOpacity: 0.24,
+        shadowRadius: 18,
+        elevation: 6,
+      },
+    }),
+  },
+  heroGlow: {
+    position: 'absolute',
+    top: -66,
+    right: -42,
+    width: 180,
+    height: 180,
+    borderRadius: 90,
+    backgroundColor: 'rgba(186, 85, 110, 0.22)',
+  },
+  heroKicker: {
+    fontFamily: fonts.mono,
+    fontSize: 10,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.56)',
+    letterSpacing: 1.0,
+  },
+  heroStagePill: {
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  heroStageText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#ffffff',
+  },
+  heroTitle: {
+    fontFamily: fonts.display,
+    fontSize: 34,
+    fontWeight: '700',
+    color: '#ffffff',
+    letterSpacing: -1.1,
+    lineHeight: 38,
+  },
+  heroSub: {
+    fontSize: 13,
+    color: 'rgba(255, 255, 255, 0.64)',
+  },
+  timeline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  timelineEnd: {
+    gap: 1,
+    minWidth: 72,
+  },
+  tlLabel: {
+    fontFamily: fonts.mono,
+    fontSize: 9.5,
+    fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.54)',
+    letterSpacing: 0.9,
+  },
+  tlDate: {
+    fontFamily: fonts.mono,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#ffffff',
+  },
+  tlYear: {
+    fontFamily: fonts.mono,
+    fontSize: 10.5,
+    color: 'rgba(255, 255, 255, 0.56)',
+  },
+  tlBridge: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  tlDotFilled: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#ffffff',
+  },
+  tlLine: {
+    flex: 1,
+    height: 1.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.28)',
+  },
+  tlDotBrass: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#e87a8c',
+  },
+  tlDotEmpty: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.45)',
+  },
+  section: {
+    gap: 10,
+  },
+  sectionTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: palette.ink,
+    letterSpacing: -0.25,
+    paddingHorizontal: 2,
+  },
+  addTodoLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 36,
+    paddingHorizontal: 4,
+  },
+  urgentBorder: {
+    borderLeftWidth: 3,
+    borderLeftColor: palette.dangerSolid,
+  },
+  smallDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  quoteBlock: {
+    backgroundColor: palette.primarySoft,
+    borderLeftWidth: 2.5,
+    borderLeftColor: palette.primary,
+    borderTopRightRadius: 10,
+    borderBottomRightRadius: 10,
+    padding: 12,
+    gap: 4,
+  },
+  quoteKicker: {
+    fontFamily: fonts.mono,
+    fontSize: 9.5,
+    fontWeight: '600',
+    color: palette.primary,
+    letterSpacing: 0.9,
+  },
+  quoteAmt: {
+    fontFamily: fonts.mono,
+    fontSize: 12,
+    fontWeight: '600',
+    color: palette.primary,
+  },
+  roomGroup: {
+    backgroundColor: palette.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: palette.line,
+    overflow: 'hidden',
+    ...shadowCard,
+  },
+  roomDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: palette.lineSoft,
+    marginLeft: 62,
+    marginRight: 14,
+  },
+  roomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    minHeight: 56,
+  },
+  roomIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    backgroundColor: palette.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  roomIconFlagged: {
+    backgroundColor: palette.dangerSoft,
+  },
+  itemsWrap: {
+    backgroundColor: palette.canvas,
+    borderTopWidth: 1,
+    borderTopColor: palette.lineSoft,
+    paddingHorizontal: 14,
+  },
+  itemRow: {
+    paddingVertical: 12,
+    gap: 8,
+  },
+  itemDivider: {
+    borderTopWidth: 1,
+    borderTopColor: palette.line,
+  },
+  itemName: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: palette.ink,
+  },
+  itemRatings: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  ratingCol: {
+    flex: 1,
+    gap: 4,
+  },
+  metaLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: palette.mutedSoft,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  pip: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  pipText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+});
