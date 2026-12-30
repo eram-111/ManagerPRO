@@ -273,6 +273,23 @@ class InspectionTests(unittest.TestCase):
         self.assertTrue(self.db.in_transaction)
         self.db.rollback()
 
+    def test_schema_checks_and_foreign_keys_pragma_restored(self):
+        self.db.execute("PRAGMA foreign_keys = OFF")
+        self.save()
+        self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone()[0], 0)
+        self.db.execute("PRAGMA foreign_keys = ON")
+        self.save(revision=1, operationId="op-fk-on", observations=[rated("8")])
+        self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO inspections VALUES ('bad-cl', 'u', 't', 'move_in', NULL, '   ')"
+            )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(
+                "INSERT INTO inspection_observations VALUES "
+                "('walk-demo', '7', 1, 'rated', 3, '', '[]', NULL, 'garbage')"
+            )
+
     def test_concurrent_retries_and_competing_writers(self):
         barrier = Barrier(2)
 

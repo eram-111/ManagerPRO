@@ -37,16 +37,22 @@ def initialize(db: sqlite3.Connection):
 def _write_transaction(db):
     if db.in_transaction:
         raise RuntimeError("Save a draft on an idle connection")
-    db.execute("PRAGMA foreign_keys = ON")
-    # Serialize receipt lookup, revision check and writes. Explicit SQL also
-    # commits on connections where Python's autocommit mode disables with db.
-    db.execute("BEGIN IMMEDIATE")
+    previous_fk = db.execute("PRAGMA foreign_keys").fetchone()[0]
+    if not previous_fk:
+        db.execute("PRAGMA foreign_keys = ON")
     try:
-        yield
-        db.execute("COMMIT")
+        # Serialize receipt lookup, revision check and writes. Explicit SQL also
+        # commits on connections where Python's autocommit mode disables with db.
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            db.execute("COMMIT")
+        finally:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
     finally:
-        if db.in_transaction:
-            db.execute("ROLLBACK")
+        if not previous_fk and not db.in_transaction:
+            db.execute("PRAGMA foreign_keys = OFF")
 
 
 def _valid_id(value):
