@@ -8,7 +8,7 @@ import {
   Photo, PhotoDraft, PhotoError, Target, attachPhoto, checkSize, describePhoto, photoFor, photoTarget,
   previewUri, releasePreview, storePhoto, updateUpload, uploadPhoto,
 } from './media';
-import { ink, line, muted, teal, ui } from './theme';
+import { fonts, palette, shadowFloat, ui } from './theme';
 
 type Props = {
   unit: Unit;
@@ -40,8 +40,6 @@ function browserPick(camera: boolean): Promise<File | null> {
 
 async function pick(camera: boolean): Promise<File | DeviceFile | null> {
   if (Platform.OS === 'web') return browserPick(camera);
-  // Use SDK 54's image picker where installed. A build without the camera
-  // module can still attach an image via the existing system file picker.
   const picker = requireOptionalNativeModule<Picker>('ExponentImagePicker');
   if (!picker) {
     if (camera) throw new PhotoError('Camera unavailable in this build. Attach a photo or continue manually.');
@@ -67,8 +65,8 @@ async function checkPreview(file: File | DeviceFile, bytes: ArrayBuffer, type: s
   }
 }
 
-function Preview({ photo, large = false, onMissing }: {
-  photo: Photo; large?: boolean; onMissing?: (id: string) => void;
+function Preview({ photo, large = false, fill = false, onMissing }: {
+  photo: Photo; large?: boolean; fill?: boolean; onMissing?: (id: string) => void;
 }) {
   const [source, setSource] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -82,11 +80,17 @@ function Preview({ photo, large = false, onMissing }: {
     return () => { active = false; if (url) releasePreview(url); };
   }, [photo.mediaId]);
   useEffect(() => { if (failed) onMissing?.(photo.mediaId); }, [failed, onMissing, photo.mediaId]);
-  const size = large ? styles.large : styles.small;
-  if (failed) return large ? <Text accessibilityRole="alert" style={styles.error}>
-    Local photo unavailable. Retake it or attach another photo.
-  </Text> : <Feather name="alert-circle" size={18} color={muted} />;
-  if (!source) return <View style={size} />;
+  const size = large ? styles.large : fill ? styles.fillImg : styles.small;
+  if (failed) return large ? (
+    <Text accessibilityRole="alert" style={styles.error}>
+      Local photo unavailable. Retake it or attach another photo.
+    </Text>
+  ) : (
+    <View style={styles.missingTile}>
+      <Feather name="alert-circle" size={16} color={palette.brass} />
+    </View>
+  );
+  if (!source) return <View style={[size, { backgroundColor: palette.surfaceSubtle }]} />;
   return <Image source={{ uri: source }} style={size} resizeMode={large ? 'contain' : 'cover'}
     accessibilityLabel={'Photo from ' + photo.observationDate} onError={() => setFailed(true)} />;
 }
@@ -116,7 +120,6 @@ function Editor({ unit, item, draft, change, saveFailed, target, close }: Props 
     try {
       const file = await pick(camera);
       if (!file || !active.current) return;
-      // A document provider can omit the size. Always check the actual bytes too.
       if (file.size) checkSize(file.size);
       const bytes = await file.arrayBuffer();
       const next = await describePhoto(target, bytes, camera);
@@ -168,49 +171,65 @@ function Editor({ unit, item, draft, change, saveFailed, target, close }: Props 
   return <Modal transparent onRequestClose={close}>
     <View style={styles.overlay}>
       <View accessibilityViewIsModal style={styles.sheet}>
+        <View style={styles.handleWrap}><View style={styles.handle} /></View>
         <ScrollView contentContainerStyle={styles.content}>
           <View style={ui.between}>
             <Text style={ui.kicker}>{title.toUpperCase()} · {target.observationDate}</Text>
             <Pressable accessibilityRole="button" onPress={close} style={styles.close}>
-              <Text style={styles.link}>Done</Text>
+              <Text style={ui.linkText}>Done</Text>
             </Pressable>
           </View>
-          <View style={{ gap: 4 }}>
-            <Text accessibilityRole="header" style={ui.heading}>{item.name}</Text>
+          <View style={{ gap: 2 }}>
+            <Text accessibilityRole="header" style={[ui.heading, { fontSize: 18 }]}>{item.name}</Text>
             <Text style={ui.caption}>{unit.building} · {unit.unit} · {item.room}</Text>
           </View>
           {photo ? <>
             <Preview key={photo.mediaId} photo={photo} large onMissing={setMissingId} />
-            {!missing && <Text style={ui.body}>{photo.upload === 'verified' ? 'Upload verified'
-              : saveFailed ? 'Photo link unsaved' : 'Saved on this device'}</Text>}
-          </> : <Text style={ui.body}>Take or attach a photo for this date. Use only permitted photos without identifying details.</Text>}
+            {!missing && (
+              <Text style={[ui.caption, photo.upload === 'verified' && { color: palette.primary, fontWeight: '600' }]}>
+                {photo.upload === 'verified' ? 'Upload verified'
+                  : saveFailed ? 'Photo link unsaved' : 'Saved on this device'}
+              </Text>
+            )}
+          </> : (
+            <View style={styles.emptyPreview}>
+              <View style={styles.emptyCam}>
+                <Feather name="camera" size={20} color={palette.primary} />
+              </View>
+              <Text style={[ui.body, { textAlign: 'center', maxWidth: 260 }]}>
+                Take or attach a photo for this date. Use only permitted photos without identifying details.
+              </Text>
+            </View>
+          )}
           {saveFailed && <Text accessibilityRole="alert" style={styles.error}>Return to the item and retry saving the draft.</Text>}
           {!!message && <Text accessibilityRole="alert" style={styles.error}>{message}</Text>}
           {percent !== undefined ? <>
-            <Text accessibilityLiveRegion="polite" style={ui.body}>
+            <Text accessibilityLiveRegion="polite" style={[ui.body, ui.num]}>
               {percent === 100 ? 'Verifying upload…' : 'Uploading · ' + percent + '%'}
             </Text>
             <View style={styles.track}><View style={[styles.bar, { width: `${percent}%` }]} /></View>
             <Pressable accessibilityRole="button" onPress={() => request.current?.abort()} style={styles.button}>
-              <Text style={styles.link}>Cancel upload</Text>
+              <Text style={styles.buttonText}>Cancel upload</Text>
             </Pressable>
           </> : picking ? <Text style={ui.body}>Opening photo…</Text> : <>
             <View style={ui.row}>
               <Pressable accessibilityRole="button" onPress={() => choose(true)} style={[styles.button, styles.half]}>
-                <Feather name="camera" size={19} color={teal} />
-                <Text style={styles.link}>{photo ? 'Retake' : 'Take photo'}</Text>
+                <Feather name="camera" size={16} color={palette.ink} />
+                <Text style={styles.buttonText}>{photo ? 'Retake' : 'Take photo'}</Text>
               </Pressable>
               <Pressable accessibilityRole="button" onPress={() => choose(false)} style={[styles.button, styles.half]}>
-                <Feather name="image" size={19} color={teal} />
-                <Text style={styles.link}>{photo ? 'Replace' : 'Attach photo'}</Text>
+                <Feather name="image" size={16} color={palette.ink} />
+                <Text style={styles.buttonText}>{photo ? 'Replace' : 'Attach photo'}</Text>
               </Pressable>
             </View>
-            {photo && !missing && !saveFailed && photo.upload !== 'verified' &&
-              <Pressable accessibilityRole="button" style={[styles.button, { backgroundColor: teal }]} onPress={upload}>
-                <Text style={[styles.link, { color: 'white' }]}>
+            {photo && !missing && !saveFailed && photo.upload !== 'verified' && (
+              <Pressable accessibilityRole="button" style={ui.action} onPress={upload}>
+                <Feather name="upload-cloud" size={16} color="#ffffff" />
+                <Text style={ui.actionText}>
                   {photo.upload === 'pending' || attempted ? 'Retry upload' : 'Upload photo'}
                 </Text>
-              </Pressable>}
+              </Pressable>
+            )}
           </>}
         </ScrollView>
       </View>
@@ -221,23 +240,44 @@ function Editor({ unit, item, draft, change, saveFailed, target, close }: Props 
 export default function Capture(props: Props) {
   const { draft, unit, item } = props;
   const [selected, setSelected] = useState<Target>();
-  return <View style={ui.row}>
+  return <View style={[ui.row, { gap: 10 }]}>
     {(['move_in', 'move_out'] as const).map(kind => {
       const label = kind === 'move_in' ? 'Move-in' : 'Move-out';
       const target = photoTarget(unit, draft, item, kind);
       const photo = target && photoFor(draft, target);
-      const status = !photo ? 'Add photo' : photo.upload === 'verified' ? 'Verified' : 'Local photo';
-      return <Pressable key={kind} accessibilityRole="button" disabled={!target}
+      const verified = photo?.upload === 'verified';
+      const status = !photo ? 'Add photo' : verified ? 'Verified' : 'On device';
+      return <Pressable
+        key={kind}
+        accessibilityRole="button"
+        disabled={!target}
         accessibilityLabel={item.name + ' · ' + label + ' · ' + (target ? target.observationDate + ' · ' + status : 'No date')}
-        style={styles.tile} onPress={() => target && setSelected(target)}>
-        <View>
-          <Text style={[ui.caption, { fontWeight: '600' }]}>{label}</Text>
-          <Text style={ui.caption}>{target?.observationDate ?? 'No date'}</Text>
-        </View>
-        <View style={[ui.row, { gap: 6 }]}>
-          {photo ? <Preview key={photo.mediaId} photo={photo} /> : <Feather name="camera" size={17} color={muted} />}
-          <Text style={[styles.link, { fontSize: 13, flexShrink: 1 }]}>{target ? status : 'Unavailable'}</Text>
-        </View>
+        style={({ pressed }) => [
+          styles.tile,
+          photo ? styles.tileFilled : styles.tileEmpty,
+          !target && { opacity: 0.45 },
+          pressed && { opacity: 0.85 },
+        ]}
+        onPress={() => target && setSelected(target)}
+      >
+        {photo ? (
+          <View style={styles.photoSlot}>
+            <Preview key={photo.mediaId} photo={photo} fill />
+            <View style={styles.photoTag}>
+              <Text style={styles.photoTagText}>{label} · {status}</Text>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.emptySlot}>
+            <View style={styles.camCircle}>
+              <Feather name="camera" size={14} color={palette.primary} />
+            </View>
+            <Text style={styles.slotLabel}>{label}</Text>
+            <Text style={[ui.caption, ui.num, { fontFamily: fonts.mono, fontSize: 10.5 }]} numberOfLines={1}>
+              {target?.observationDate ?? 'No date'}
+            </Text>
+          </View>
+        )}
       </Pressable>;
     })}
     {selected && <Editor {...props} target={selected} close={() => setSelected(undefined)} />}
@@ -245,17 +285,178 @@ export default function Capture(props: Props) {
 }
 
 const styles = StyleSheet.create({
-  tile: { flex: 1, alignSelf: 'stretch', gap: 6, padding: 9, borderRadius: 12, borderWidth: 1, borderColor: line, justifyContent: 'space-between' },
-  link: { color: teal, fontSize: 16, fontWeight: '600', textAlign: 'center' },
-  overlay: { flex: 1, backgroundColor: 'rgba(20,47,48,0.5)', padding: 16, alignItems: 'center', justifyContent: 'center' },
-  sheet: { maxWidth: 500, width: '100%', maxHeight: '96%', borderRadius: 18, backgroundColor: 'white', overflow: 'hidden' },
-  content: { padding: 18, paddingTop: 8, gap: 12 },
-  small: { width: 32, height: 32, borderRadius: 6 },
-  large: { width: '100%', aspectRatio: 4 / 3, backgroundColor: ink, borderRadius: 12 },
-  error: { color: '#963f19', lineHeight: 21, fontSize: 15 },
-  close: { minHeight: 44, justifyContent: 'center' },
-  button: { backgroundColor: '#e4ece9', borderRadius: 12, padding: 12, minHeight: 48, alignItems: 'center', justifyContent: 'center', gap: 6 },
-  half: { flex: 1, alignSelf: 'stretch' },
-  track: { height: 5, borderRadius: 3, backgroundColor: line },
-  bar: { height: 5, borderRadius: 3, backgroundColor: teal },
+  tile: {
+    flex: 1,
+    borderRadius: 14,
+    overflow: 'hidden',
+    minHeight: 96,
+  },
+  tileEmpty: {
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: palette.lineStrong,
+    backgroundColor: palette.canvas,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+  },
+  tileFilled: {
+    borderWidth: 1,
+    borderColor: palette.line,
+    backgroundColor: palette.surfaceSubtle,
+    padding: 3,
+  },
+  emptySlot: {
+    alignItems: 'center',
+    gap: 3,
+  },
+  camCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: palette.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 1,
+  },
+  slotLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: palette.ink,
+  },
+  photoSlot: {
+    width: '100%',
+    height: 90,
+    borderRadius: 11,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  fillImg: {
+    width: '100%',
+    height: '100%',
+  },
+  missingTile: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: palette.brassSoft,
+  },
+  photoTag: {
+    position: 'absolute',
+    left: 6,
+    bottom: 6,
+    backgroundColor: 'rgba(23, 17, 21, 0.74)',
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  photoTagText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: '#ffffff',
+  },
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(23, 17, 21, 0.44)',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  sheet: {
+    maxWidth: 440,
+    width: '100%',
+    maxHeight: '92%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    backgroundColor: palette.surface,
+    overflow: 'hidden',
+    ...shadowFloat,
+  },
+  handleWrap: {
+    alignItems: 'center',
+    paddingTop: 10,
+    paddingBottom: 2,
+  },
+  handle: {
+    width: 34,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: palette.lineStrong,
+  },
+  content: {
+    padding: 20,
+    paddingTop: 6,
+    gap: 12,
+  },
+  small: {
+    width: 34,
+    height: 34,
+    borderRadius: 6,
+  },
+  large: {
+    width: '100%',
+    aspectRatio: 4 / 3,
+    backgroundColor: palette.ink,
+    borderRadius: 12,
+  },
+  emptyPreview: {
+    alignItems: 'center',
+    paddingVertical: 28,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: palette.lineStrong,
+    backgroundColor: palette.canvas,
+    gap: 10,
+  },
+  emptyCam: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: palette.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  error: {
+    color: palette.danger,
+    lineHeight: 19,
+    fontSize: 13.5,
+  },
+  close: {
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  button: {
+    flexDirection: 'row',
+    backgroundColor: palette.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: palette.line,
+    borderRadius: 14,
+    padding: 12,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+  },
+  buttonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: palette.ink,
+  },
+  half: {
+    flex: 1,
+    alignSelf: 'stretch',
+  },
+  track: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: palette.line,
+    overflow: 'hidden',
+  },
+  bar: {
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: palette.primary,
+  },
 });
