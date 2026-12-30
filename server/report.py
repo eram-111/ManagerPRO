@@ -392,7 +392,12 @@ def _resolve_media_entry(
 def _derive_row_states(row: Mapping[str, Any], *, is_move_in: bool) -> tuple[str, str]:
     before = row["before"]
     after = row["after"]
-    before_state = "rated" if before["rating"] is not None else ("not_inspected" if before["note"].strip() else "pending")
+    if before["rating"] is not None:
+        before_state = "rated"
+    elif before["note"].strip():
+        before_state = "not_inspected"
+    else:
+        before_state = "pending" if is_move_in else "missing_baseline"
     if is_move_in:
         return before_state, "not_applicable"
     if after["rating"] is not None:
@@ -427,15 +432,28 @@ def build_report_data(
 
     meta = _normalize_metadata(metadata)
     is_move_in = meta["kind"] == "move_in"
-    effective_revision = meta["revision"] if current_revision is None else current_revision
+    if current_revision is not None:
+        if type(current_revision) is not int or current_revision < 0:
+            raise ReportError("current_revision must be a non-negative integer or null", status=422, field="revision")
+        if meta["revision"] is not None and meta["revision"] != current_revision:
+            raise ReportError("current_revision does not match metadata.revision", status=422, field="revision")
+        meta["revision"] = current_revision
+    effective_revision = meta["revision"]
 
     if is_move_in:
         if suggestions:
             raise ReportError("Move-in baseline reports cannot include change-label suggestions", status=422, field="suggestions")
         if selected_for_repair is not None and list(selected_for_repair):
             raise ReportError("Move-in baseline reports cannot select items for repair", status=422, field="selectedForRepair")
-        if isinstance(observations, Sequence) and not isinstance(observations, (str, bytes)):
-            for entry in observations:
+        if baseline_items and observations:
+            raise ReportError(
+                "Move-in baseline reports accept items in either baseline_items or observations, not both",
+                status=422,
+                field="observations",
+            )
+        move_in_items = baseline_items if baseline_items else observations
+        if isinstance(move_in_items, Sequence) and not isinstance(move_in_items, (str, bytes)):
+            for entry in move_in_items:
                 if isinstance(entry, Mapping) and entry.get("finalLabel") is not None:
                     raise ReportError(
                         "Move-in baseline reports cannot include final labels",
@@ -443,18 +461,18 @@ def build_report_data(
                         item_id=entry.get("itemId") if isinstance(entry.get("itemId"), str) else None,
                         field="finalLabel",
                     )
-        # Validate baseline items cleanly via B2.
+        # Validate move-in items cleanly via B2.
         try:
             compared = compare_inspections(
-                baseline_items,
-                observations if observations else [],
+                move_in_items,
+                [],
                 suggestions=None,
                 selected_for_repair=None,
                 current_revision=effective_revision,
             )
         except ComparisonError as exc:
             raise ReportError(str(exc), status=422, field=exc.field, item_id=exc.item_id) from None
-        obs_dates = _extract_observation_dates(observations or baseline_items)
+        obs_dates = _extract_observation_dates(move_in_items)
     else:
         try:
             compared = compare_inspections(
@@ -1061,7 +1079,8 @@ def _render_item(item: Mapping[str, Any], *, meta: Mapping[str, Any]) -> str:
     meta_parts: list[str] = []
     if item["ageAtMoveIn"]:
         meta_parts.append(f"Age at move-in: {item['ageAtMoveIn']}")
-    if item.get("observationDate") and item["observationDate"] != meta.get("moveOutDate"):
+    expected_obs_date = meta.get("moveInDate") if is_move_in else meta.get("moveOutDate")
+    if item.get("observationDate") and item["observationDate"] != expected_obs_date:
         meta_parts.append(f"Recorded {_format_date(item['observationDate'])}")
     meta_line = f'<div class="item-meta">{_esc(" · ".join(meta_parts))}</div>' if meta_parts else ""
 
@@ -1078,6 +1097,7 @@ def _render_item(item: Mapping[str, Any], *, meta: Mapping[str, Any]) -> str:
     elif item["before"]["rating"] is None:
         badges.append(f'<span class="pill pill-uncomparable">{_ICONS["uncomparable"]} Not rated</span>')
 
+    before_day = (item.get("observationDate") if is_move_in else None) or meta["moveInDate"]
     before_note = item["before"]["note"].strip()
     before_note_html = (
         f'<p class="obs-note">{_esc(before_note)}</p>'
@@ -1088,13 +1108,13 @@ def _render_item(item: Mapping[str, Any], *, meta: Mapping[str, Any]) -> str:
         item["beforeMedia"],
         side_label="Move-in",
         item_label=item_label,
-        fallback_date=meta["moveInDate"],
+        fallback_date=before_day,
     )
     before_col = (
         '<div class="obs-col">'
         '<div class="obs-header">'
         '<span class="obs-stage">Move-in</span>'
-        f'<span class="obs-date">{_esc(_format_date(meta["moveInDate"]))}</span>'
+        f'<span class="obs-date">{_esc(_format_date(before_day))}</span>'
         '</div>'
         f'{_rating_html(item["before"]["rating"], state=item["beforeState"], side_label="Move-in")}'
         f'{before_note_html}'
@@ -1273,25 +1293,30 @@ def generate_report(
     }
 
 
+def _has_b4_tables(db: sqlite3.Connection) -> bool:
+    rows = db.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('media_objects', 'media_links')"
+    ).fetchall()
+    return len(rows) == 2
+
+
 def _baseline_items_with_media(
     db: sqlite3.Connection,
     checklist: Sequence[Mapping[str, Any]],
     *,
     baseline_id: str | None,
+    expected_owner: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Augment frozen checklist entries with verified baseline photo IDs when present in B4."""
     items = [dict(entry) for entry in checklist]
-    if baseline_id is None:
-        return items
-    has_media_table = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media_objects'"
-    ).fetchone()
-    if has_media_table is None:
+    if baseline_id is None or not _has_b4_tables(db):
         return items
     for entry in items:
         existing_ids = list(entry.get("mediaIds") or [])
         linked = list_media(db, inspection_id=baseline_id, item_id=entry["itemId"])
         for receipt in linked:
+            if expected_owner is not None and receipt.get("owner") != expected_owner:
+                continue
             if receipt["mediaId"] not in existing_ids:
                 existing_ids.append(receipt["mediaId"])
         if existing_ids:
@@ -1334,32 +1359,35 @@ def generate_report_from_db(
 
     is_move_in = draft["kind"] == "move_in"
     baseline_id = draft["baselineId"]
-    has_media_table = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'media_objects'"
-    ).fetchone() is not None
+    has_media_table = _has_b4_tables(db)
 
     if is_move_in:
-        baseline_items = _baseline_items_with_media(db, draft["checklist"], baseline_id=inspection_id)
-        observations: list[dict[str, Any]] = []
-        # Reflect ratings saved in the move-in draft itself.
+        # Preserve exact saved-revision ratings, notes, mediaIds, and observationDate.
         obs_by_id = {entry["itemId"]: entry for entry in draft["observations"]}
-        merged_baseline = []
-        for item in baseline_items:
+        baseline_items = []
+        for item in draft["checklist"]:
             obs = obs_by_id.get(item["itemId"], {})
-            merged_ids = list(item.get("mediaIds") or [])
-            for mid in obs.get("mediaIds") or []:
-                if mid not in merged_ids:
-                    merged_ids.append(mid)
-            merged_baseline.append({
+            baseline_items.append({
                 **item,
                 "rating": obs.get("rating"),
                 "note": obs.get("note", ""),
                 "state": obs.get("state", "pending"),
-                "mediaIds": merged_ids,
+                "mediaIds": list(obs.get("mediaIds") or []),
+                "observationDate": obs.get("observationDate"),
             })
-        baseline_items = merged_baseline
+        observations: list[dict[str, Any]] = []
     else:
-        baseline_items = _baseline_items_with_media(db, draft["checklist"], baseline_id=baseline_id)
+        baseline_owner = (
+            {"unitId": draft["unitId"], "tenancyId": draft["tenancyId"], "inspectionId": baseline_id}
+            if baseline_id
+            else None
+        )
+        baseline_items = _baseline_items_with_media(
+            db,
+            draft["checklist"],
+            baseline_id=baseline_id,
+            expected_owner=baseline_owner,
+        )
         observations = draft["observations"]
 
     def _resolve_from_b4(media_id: str, side: str, item_id: str) -> tuple[Mapping[str, Any], bytes] | None:

@@ -265,6 +265,10 @@ class ReportTests(unittest.TestCase):
         self.assertLess(html.index(">Loft<"), html.index(">Sunroom<"))
         # Within Foyer, f1 precedes f2 even though input observations were shuffled.
         self.assertLess(html.index(">#f1<"), html.index(">#f2<"))
+        # Newly added item #s1 has no move-in baseline — must say "No baseline rating", not amber "Pending rating".
+        s1_chunk = html.split('<span class="item-id-tag">#s1</span>', 1)[1].split("</article>", 1)[0]
+        self.assertIn("No baseline rating", s1_chunk)
+        self.assertNotIn("Pending rating", s1_chunk)
 
     def test_missing_unavailable_voice_heic_and_multi_photos(self) -> None:
         baseline = [
@@ -670,6 +674,65 @@ class ReportTests(unittest.TestCase):
         with self.assertRaises(report.ReportError) as ctx:
             report.generate_report(baseline, [], metadata={"kind": "move_in"}, selected_for_repair=["1"])
         self.assertEqual(ctx.exception.status, 422)
+
+        # B2 move-in shape (empty baseline_items, items passed in observations) renders all ratings.
+        obs_only = report.generate_report(
+            [],
+            [
+                {"itemId": "1", "room": "Entry", "name": "Lock", "state": "rated", "rating": 5, "note": "Good", "observationDate": "2026-09-02"},
+                {"itemId": "2", "room": "Entry", "name": "Wall", "state": "pending", "rating": None, "note": ""},
+            ],
+            metadata={"propertyName": "Cedar Row", "unit": "302", "kind": "move_in", "moveInDate": "2026-09-01"},
+            current_revision=2,
+        )
+        self.assertEqual(obs_only["summary"]["totalItems"], 2)
+        self.assertEqual(obs_only["metadata"]["revision"], 2)
+        self.assertIn("5/5", obs_only["html"])
+        self.assertIn("Pending rating", obs_only["html"])
+        self.assertIn("Recorded Sep 2, 2026", obs_only["html"])
+
+        # Passing both baseline_items and observations for move_in or conflicting revision raises 422.
+        with self.assertRaises(report.ReportError) as ctx:
+            report.generate_report(baseline, [{"itemId": "1", "state": "rated", "rating": 5}], metadata={"kind": "move_in"})
+        self.assertEqual(ctx.exception.status, 422)
+        with self.assertRaises(report.ReportError) as ctx:
+            report.generate_report(baseline, [], metadata={"kind": "move_in", "revision": 1}, current_revision=2)
+        self.assertEqual(ctx.exception.status, 422)
+
+        # Move-in DB export preserves historical revision mediaIds and item observationDate.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "media"
+            db = sqlite3.connect(Path(tmpdir) / "movein.db")
+            try:
+                inspections.initialize(db)
+                media.initialize(db)
+                owner = {"unitId": "u-mi", "tenancyId": "t-mi", "inspectionId": "arr-mi"}
+                media.store_media(
+                    db, "mi-p1", TINY_PNG, content_type="image/png", owner=owner,
+                    checksum=sha256(TINY_PNG).hexdigest(), item_ids=["1"], storage_root=root,
+                )
+                src = {"unitId": "u-mi", "tenancyId": "t-mi", "kind": "move_in", "baselineId": None,
+                       "items": [{"itemId": "1", "room": "Entry", "name": "Door"}]}
+                inspections.save_draft(
+                    db, "arr-mi",
+                    {"operationId": "op-mi-1", "inspectionId": "arr-mi", "unitId": "u-mi", "tenancyId": "t-mi",
+                     "kind": "move_in", "baselineId": None, "revision": 0, "step": "review",
+                     "observations": [{"itemId": "1", "state": "rated", "rating": 5, "note": "Rev1", "mediaIds": [], "observationDate": "2026-09-02"}]},
+                    source=src,
+                )
+                inspections.save_draft(
+                    db, "arr-mi",
+                    {"operationId": "op-mi-2", "inspectionId": "arr-mi", "unitId": "u-mi", "tenancyId": "t-mi",
+                     "kind": "move_in", "baselineId": None, "revision": 1, "step": "review",
+                     "observations": [{"itemId": "1", "mediaIds": ["mi-p1"]}]},
+                )
+                r1 = report.generate_report_from_db(db, "arr-mi", property_name="Cedar Row", unit="302", move_in_date="2026-09-01", revision=1, storage_root=root)
+                r2 = report.generate_report_from_db(db, "arr-mi", property_name="Cedar Row", unit="302", move_in_date="2026-09-01", revision=2, storage_root=root)
+                self.assertEqual(r1["summary"]["embeddedPhotoCount"], 0)
+                self.assertIn("Recorded Sep 2, 2026", r1["html"])
+                self.assertEqual(r2["summary"]["embeddedPhotoCount"], 1)
+            finally:
+                db.close()
 
     def test_baseline_only_unsafe_same_unsafe_and_empty_report(self) -> None:
         baseline = [
