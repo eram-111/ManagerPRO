@@ -90,7 +90,7 @@ Only an explicit online tap calls `POST /v1/inspections/{inspectionId}/suggestio
 {"purpose":"label","revision":1,"itemIds":["2"],"evidenceIds":[]}
 ```
 
-The server loads the saved scores, item metadata and notes and checks for changes after inference. The following is a test double response. No provider is selected by default. See [B3 configuration](../handoffs/B3.md#server-configuration).
+The server loads the saved scores, item metadata and notes and checks for changes after inference. The following is a test double response. Real requests use [server-side Gemini configuration](../README.md#configuration) by default.
 
 ```json
 {
@@ -107,7 +107,7 @@ The server loads the saved scores, item metadata and notes and checks for change
 
 Abstentions include `{itemId, prompt}` in `unresolved`. Check the inspection, revision and unsaved edits again on the client. The API records label suggestions separately without changing the draft revision. Comparison and reports retain earlier advice as stale after another save. Only a manager edit via PUT changes the final decision.
 
-- **P5 room media suggestions (`purpose: "rating"` or `"repair"`)**: Supply `revision`, optional `room`, `itemIds` (from a single room), and verified `evidenceIds` (photos and/or voice clips linked to those items). Missing or uncertain items return targeted retake prompts in `unresolved` and `resubmitItemIds` without mutating the draft. Configure server-side model/transcription endpoints via environment variables (`INSPECTION_ROOM_MODEL_URL`, `INSPECTION_ROOM_MODEL`, optional `INSPECTION_TRANSCRIBE_URL`); returns HTTP 503 when unconfigured and HTTP 409 if the draft changed mid-flight.
+- **P5 room media suggestions (`purpose: "rating"` or `"repair"`)**: Supply `revision`, optional `room`, `itemIds` (from a single room), and verified `evidenceIds` (photos and/or voice clips linked to those items). Missing or uncertain items return targeted retake prompts in `unresolved` and `resubmitItemIds` without mutating the draft. Gemini accepts the selected media directly. A missing key returns HTTP 503 when inference is required. A draft changed mid-flight returns HTTP 409.
 
 ### Upload, retrieve and delete evidence
 
@@ -273,4 +273,4 @@ Run `python -m unittest server.test_api -v` for the contract examples and HTTP r
 
 ## Open provider configuration
 
-No external AI model, speech transcriber, outbound mail provider, inbound webhook secret, push transport, building time zone map or reminder clock time is hardcoded. Live provider adapters and retention/auth rules remain open owner decisions per [PLAN.md](../PLAN.md#open-decisions).
+Gemini is the default AI provider. Credentials, outbound mail delivery, webhook verification, push delivery, building time zones and reminder time are configured separately. See [configuration](../README.md#configuration).

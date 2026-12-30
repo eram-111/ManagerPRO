@@ -43,6 +43,8 @@ from unicodedata import category
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from server import gemini
+
 DEFAULT_REPLY_DOMAIN = "inspections.invalid"
 DEFAULT_SENDER_ADDRESS = "manager@inspections.invalid"
 DEFAULT_STORAGE_ROOT = Path(__file__).resolve().parent / "runtime" / "media"
@@ -451,14 +453,14 @@ def _decode_strict_json(raw: bytes | str) -> Any:
 
 
 class ChatDraftModel:
-    """Server-configured chat completions endpoint for contractor email drafting.
-
-    Reads ``INSPECTION_MAIL_MODEL`` / ``INSPECTION_MAIL_MODEL_URL`` /
-    ``INSPECTION_MAIL_MODEL_API_KEY`` with fallback to B3's ``INSPECTION_MODEL*``
-    variables. Local loopback models need no API key. Never hardcodes credentials.
-    """
+    """Draft with Gemini or an explicitly configured custom endpoint."""
 
     def __init__(self) -> None:
+        self.gemini = None
+        if gemini.selected():
+            self.gemini = gemini.Client(MailError, _decode_strict_json, MAX_AI_RESPONSE_BYTES)
+            self.model = self.gemini.model
+            return
         self.model = (
             os.getenv("INSPECTION_MAIL_MODEL") or os.getenv("INSPECTION_MODEL") or ""
         ).strip()
@@ -494,6 +496,16 @@ class ChatDraftModel:
         content = json.dumps(evidence, ensure_ascii=False, allow_nan=False)
         if len(content.encode("utf-8")) > MAX_AI_EVIDENCE_BYTES:
             raise MailError("Attached drafting evidence exceeds size limit.", status=413)
+        if self.gemini:
+            # Preserve the caller's image opt-in. Send bytes as actual media, never as prompt text.
+            photos = [dict(photo) for photo in evidence["photos"]]
+            attachments = []
+            for photo in photos:
+                data = photo.pop("dataBase64", None)
+                if data:
+                    attachments.extend(gemini.attachment(photo["mediaId"], photo["contentType"], data))
+            metadata = json.dumps({**evidence, "photos": photos}, ensure_ascii=False, allow_nan=False)
+            return self.gemini.generate(DRAFT_AI_INSTRUCTIONS, [{"text": metadata}, *attachments])
         try:
             client = self.connection(self.url.hostname, self.url.port, timeout=120)
             headers = {"Content-Type": "application/json"}

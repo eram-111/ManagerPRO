@@ -1,6 +1,9 @@
 # Python API
 
-Run commands from the repo root using the [quick start](../README.md). The Flask server defaults to loopback. The [contract](../shared/README.md) covers inspections, evidence, reports, contractor workflows, sync, reminders, imports and exports. See [configuration](../README.md#configuration) for optional root `.env` settings and adapters. Use only fictional data. No login, live provider, mail delivery or production deployment is configured.
+Run commands from the repo root using the [quick start](../README.md). The Flask server defaults to loopback. The [contract](../shared/README.md) covers inspections, evidence, reports, contractor workflows, sync, reminders, imports and exports. See [configuration](../README.md#configuration) for optional root `.env` settings and adapters. Use only fictional data. No login, mail delivery or production deployment is configured.
+
+- `gemini.py` uses Google's [generateContent API](https://ai.google.dev/api/generate-content) for explicit label, room and email draft requests. Set `GEMINI_API_KEY` on the server. The model defaults to [Gemini 3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite). The client sends selected verified room photos and voice clips directly as inline media. Contractor drafts include photo bytes only when the caller requests `includeImageData`.
+- To intentionally use an existing custom installation, set `INSPECTION_AI_PROVIDER=custom` with its `INSPECTION_MODEL*`, `INSPECTION_ROOM_MODEL*`, `INSPECTION_MAIL_MODEL*` and optional `INSPECTION_TRANSCRIBE_*` settings. Custom endpoints never receive the Gemini key.
 
 - `api.py` owns routing and local web access. The Expo web origin is port 8081.
 - `seed.py` reads trusted demo workbooks, creates the disposable SQLite read model and writes the bundled index when run as a module. Starting the server initializes a missing database. Re-run the seed command after regenerating data.

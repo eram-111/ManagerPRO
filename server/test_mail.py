@@ -1282,7 +1282,8 @@ class MailModuleTests(unittest.TestCase):
             self.assertEqual(uncfg.exception.status, 503)
         with mock.patch.dict(
             os.environ,
-            {"INSPECTION_MAIL_MODEL": "demo-model", "INSPECTION_MAIL_MODEL_URL": "http://example.invalid/v1/chat"},
+            {"INSPECTION_AI_PROVIDER": "custom", "INSPECTION_MAIL_MODEL": "demo-model",
+             "INSPECTION_MAIL_MODEL_URL": "http://example.invalid/v1/chat"},
             clear=True,
         ):
             with self.assertRaises(mail.MailError) as insecure:

@@ -41,7 +41,7 @@ If time remains before recording, show one useful extra after the four steps. My
 
 **Proposed report behavior for the workbook.** Make the comparison report available directly from the saved Review record. It can be finalized for the observation date after all rows are accounted for and all declines are reviewed, with explicit uninspected items shown as “Can't compare”. Exporting the report never advances the repair workflow, closes the inspection task or fills a missing score. This keeps the snow-covered floor unscored in the December 15 report and pending in the app.
 
-The AI provider, model, mail domain, hosting, retention window, live credentials, exact reminder time and export columns remain open. Use local fictional data until the owners choose them. No external services are configured here.
+Gemini is the selected AI provider. The server defaults to `gemini-3.1-flash-lite` and requires a private API key for live inference. The mail domain, hosting, retention window, exact reminder time and export columns remain open. Use only fictional data.
 
 ## Phone experience
 

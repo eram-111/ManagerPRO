@@ -269,6 +269,30 @@ class ApiTests(unittest.TestCase):
         self.check(self.api.get(self.route), 404)
         self.check(self.save([rated("2", mediaIds=["voice"])]))
 
+    def test_gemini_label_suggestion_is_explicit_and_preserves_review(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "fixture-only"}, clear=True), \
+                patch("server.gemini.http.client.HTTPSConnection") as transport:
+            saved = self.check(self.save([rated("2", 3, note="Surface scuffing")]))
+            transport.assert_not_called()
+            client = transport.return_value
+            response = client.getresponse.return_value
+            response.status = 200
+
+            def reply(limit):
+                body = json.loads(client.request.call_args.args[2])
+                evidence = json.loads(body["contents"][0]["parts"][0]["text"])
+                self.assertEqual([item["itemId"] for item in evidence["items"]], ["2"])
+                result = json.dumps(model_response(evidence))
+                return json.dumps({"candidates": [{"finishReason": "STOP",
+                                    "content": {"parts": [{"text": result}]}}]}).encode()
+
+            response.read.side_effect = reply
+            result = self.check(self.api.post(self.route + "/suggestions", json=self.label_request))
+            self.assertEqual(result["suggestions"][0]["model"], "gemini-3.1-flash-lite")
+            self.assertEqual(result["suggestions"][0]["value"], "normal_wear")
+            self.assertEqual(self.check(self.api.get(self.route)), saved)
+            client.request.assert_called_once()
+
     def test_delayed_model_response_cannot_replace_a_decision(self):
         def delayed(evidence):
             self.check(self.save([{"itemId": "2", "finalLabel": "maintenance"}], 1))

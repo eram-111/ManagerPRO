@@ -20,6 +20,8 @@ from unicodedata import category
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from server import gemini
+
 
 PURPOSES = ("rating", "repair")
 REPAIR_ACTIONS = ("repair", "replace")
@@ -355,9 +357,14 @@ class AudioTranscriber:
 
 
 class RoomModel:
-    """Server-configured multimodal chat completions endpoint. No default provider."""
+    """Use Gemini for photos and audio, or an explicitly configured custom endpoint."""
 
     def __init__(self) -> None:
+        self.gemini = None
+        if gemini.selected():
+            self.gemini = gemini.Client(RoomAIError, _decode_json, MAX_RESPONSE_BYTES)
+            self.model = self.gemini.model
+            return
         self.model = (
             os.getenv("INSPECTION_ROOM_MODEL", "").strip()
             or os.getenv("INSPECTION_MODEL", "").strip()
@@ -390,42 +397,40 @@ class RoomModel:
         metadata_text = json.dumps(metadata_payload, ensure_ascii=False, allow_nan=False)
         media_bytes: Mapping[str, bytes] = request_bundle.get("mediaBytes", {})
 
-        user_parts: list[dict[str, Any]] = [{"type": "text", "text": metadata_text}]
+        user_parts: list[dict[str, Any]] = [{"text": metadata_text}]
+        if not self.gemini:
+            user_parts[0]["type"] = "text"
         total_raw_bytes = len(metadata_text.encode("utf-8"))
         for entry in request_bundle["evidence"]:
             mid = entry["mediaId"]
             raw = media_bytes.get(mid)
             if not isinstance(raw, (bytes, bytearray)):
                 continue
-            if entry["mediaKind"] == "photo":
-                total_raw_bytes += len(raw)
-                if total_raw_bytes > MAX_TOTAL_MEDIA_BYTES:
-                    raise RoomAIError(
-                        "Select fewer photos or items for this room AI request.",
-                        status=413,
-                        field="evidenceIds",
-                    )
-                encoded = base64.b64encode(bytes(raw)).decode("ascii")
+            if entry["mediaKind"] == "voice" and entry.get("transcript"):
+                continue
+            total_raw_bytes += len(raw)
+            if total_raw_bytes > MAX_TOTAL_MEDIA_BYTES:
+                raise RoomAIError("Select fewer photos or shorter voice clips for this request.",
+                                  status=413, field="evidenceIds")
+            encoded = base64.b64encode(raw).decode("ascii")
+            if self.gemini:
+                user_parts.extend(gemini.attachment(mid, entry["contentType"], encoded))
+            elif entry["mediaKind"] == "photo":
                 user_parts.append({"type": "text", "text": f"Photo evidenceId={mid}"})
                 user_parts.append({
                     "type": "image_url",
                     "image_url": {"url": f"data:{entry['contentType']};base64,{encoded}"},
                 })
-            elif entry["mediaKind"] == "voice" and not entry.get("transcript"):
-                total_raw_bytes += len(raw)
-                if total_raw_bytes > MAX_TOTAL_MEDIA_BYTES:
-                    raise RoomAIError(
-                        "Select shorter voice clips or fewer items for this request.",
-                        status=413,
-                        field="evidenceIds",
-                    )
-                encoded = base64.b64encode(bytes(raw)).decode("ascii")
+            elif entry["mediaKind"] == "voice":
                 audio_format = _AUDIO_INPUT_FORMATS.get(entry["contentType"], "wav")
                 user_parts.append({"type": "text", "text": f"Voice evidenceId={mid}"})
                 user_parts.append({
                     "type": "input_audio",
                     "input_audio": {"data": encoded, "format": audio_format},
                 })
+
+        if self.gemini:
+            return self.gemini.generate(instructions, user_parts)
 
         body = json.dumps(
             {
@@ -1243,6 +1248,7 @@ def suggest_from_room_media(
     if (
         active_transcriber is None
         and provider is None
+        and not gemini.selected()
         and any(rec["mediaKind"] == "voice" for rec in records.values())
         and os.getenv("INSPECTION_TRANSCRIBE_URL", "").strip()
     ):

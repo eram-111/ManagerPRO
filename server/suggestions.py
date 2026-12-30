@@ -7,6 +7,8 @@ import re
 from unicodedata import category
 from urllib.parse import urlsplit
 
+from server import gemini
+
 
 LABELS = ("normal_wear", "damage", "maintenance")
 MAX_RESPONSE_BYTES = 256 * 1024
@@ -63,9 +65,14 @@ def _decode_json(raw):
 
 
 class ChatModel:
-    """Server-configured chat completions endpoint. Local models need no key."""
+    """Gemini note labels, with support for explicitly configured custom endpoints."""
 
     def __init__(self):
+        self.gemini = None
+        if gemini.selected():
+            self.gemini = gemini.Client(SuggestionError, _decode_json, MAX_RESPONSE_BYTES)
+            self.model = self.gemini.model
+            return
         self.model = os.getenv("INSPECTION_MODEL", "").strip()
         endpoint = os.getenv("INSPECTION_MODEL_URL", "").strip()
         self.key = os.getenv("INSPECTION_MODEL_API_KEY", "").strip()
@@ -89,6 +96,8 @@ class ChatModel:
         content = json.dumps(evidence, ensure_ascii=False, allow_nan=False)
         if len(content.encode()) > MAX_EVIDENCE_BYTES:
             raise SuggestionError("Select fewer items or shorten the notes for this request.", 413)
+        if self.gemini:
+            return self.gemini.generate(INSTRUCTIONS, [{"text": content}])
         try:
             client = self.connection(self.url.hostname, self.url.port, timeout=120)
             headers = {"Content-Type": "application/json"}

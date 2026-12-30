@@ -53,10 +53,13 @@ The backend keeps its SQLite database, evidence and exports under ignored `serve
 | --- | --- |
 | `INSPECTION_HOST`, `INSPECTION_PORT` | Defaults are `127.0.0.1` and `8000`. |
 | `INSPECTION_BUILDING_ZONES` | Optional JSON object keyed by unit ID or building name, with IANA time zone strings. Used for local completion dates and reminder calculations. |
-| `INSPECTION_MODEL_URL`, `INSPECTION_MODEL`, `INSPECTION_MODEL_API_KEY` | Complete chat completions endpoint, model ID and optional key for note labels. Use HTTPS or loopback HTTP. |
-| `INSPECTION_ROOM_MODEL_URL`, `INSPECTION_ROOM_MODEL`, `INSPECTION_ROOM_MODEL_API_KEY` | Room media model. Omitted fields fall back to the general model settings. Choose an endpoint supporting the evidence type. |
-| `INSPECTION_TRANSCRIBE_URL`, `INSPECTION_TRANSCRIBE_MODEL`, `INSPECTION_TRANSCRIBE_API_KEY` | Optional speech transcription endpoint, model and key. |
-| `INSPECTION_MAIL_MODEL_URL`, `INSPECTION_MAIL_MODEL`, `INSPECTION_MAIL_MODEL_API_KEY` | Optional email drafting model. Omitted fields fall back to the general model settings. This does not enable mail delivery. |
+| `GEMINI_API_KEY` | Create a [Google AI Studio key](https://aistudio.google.com/apikey) and paste it into the ignored root `.env`. Never put it in the mobile app. |
+| `GEMINI_MODEL` | Defaults to `gemini-3.1-flash-lite`. Supply a model ID without a URL or `models/` prefix to override it. |
+| `INSPECTION_AI_PROVIDER` | Defaults to `gemini`. The older endpoint settings only apply if you explicitly select `custom`. |
+
+Restart `python -m server.api` after setting the key. In Review, save a decline with a written observation and tap **Suggest labels from notes**. Check the explanation before accepting or correcting the suggestion.
+
+Gemini receives only explicit requests for note labels, room ratings, repair recommendations or email drafts. Room requests can send selected photos and voice clips directly to Gemini. No separate transcription key is needed. Drafting an email never sends it. Use only fictional evidence. A missing key leaves manual entry available and a failed Gemini request never retries through another service.
 
 Missing providers leave manual workflows available. The server factory accepts `mail_transport`, `reply_verifier` and `reply_notifier` adapters. Live mail delivery, authenticated inbound webhooks and reply push delivery are unconfigured. Tests use local doubles. Provider, hosting, retention and reminder-time choices remain with the owners.
 

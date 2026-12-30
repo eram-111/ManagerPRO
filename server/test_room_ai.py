@@ -856,7 +856,8 @@ class RoomAITests(unittest.TestCase):
 
         with patch.dict(
             os.environ,
-            {"INSPECTION_ROOM_MODEL": "m", "INSPECTION_ROOM_MODEL_URL": "http://example.com/v1/chat/completions"},
+            {"INSPECTION_AI_PROVIDER": "custom", "INSPECTION_ROOM_MODEL": "m",
+             "INSPECTION_ROOM_MODEL_URL": "http://example.com/v1/chat/completions"},
             clear=True,
         ):
             with self.assertRaises(RoomAIError) as ctx:
@@ -918,6 +919,7 @@ class RoomAITests(unittest.TestCase):
             self.add_photo("p-walls", "Entrance", ["2"])
             self.add_voice("v-walls", "Entrance", ["2"])
             env = {
+                "INSPECTION_AI_PROVIDER": "custom",
                 "INSPECTION_ROOM_MODEL": "local-vlm",
                 "INSPECTION_ROOM_MODEL_URL": f"http://127.0.0.1:{port}/v1/chat/completions",
                 "INSPECTION_TRANSCRIBE_MODEL": "local-whisper",
@@ -950,6 +952,7 @@ class RoomAITests(unittest.TestCase):
             seen_paths.clear()
             seen_bodies.clear()
             env_direct = {
+                "INSPECTION_AI_PROVIDER": "custom",
                 "INSPECTION_ROOM_MODEL": "local-vlm",
                 "INSPECTION_ROOM_MODEL_URL": f"http://127.0.0.1:{port}/v1/chat/completions",
             }
@@ -1071,6 +1074,7 @@ class RoomAITests(unittest.TestCase):
         try:
             self.add_photo("p-walls", "Entrance", ["2"])
             env = {
+                "INSPECTION_AI_PROVIDER": "custom",
                 "INSPECTION_ROOM_MODEL": "local-vlm",
                 "INSPECTION_ROOM_MODEL_URL": f"http://127.0.0.1:{port}/v1/chat/completions",
             }

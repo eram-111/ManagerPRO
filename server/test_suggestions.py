@@ -270,7 +270,8 @@ class SuggestionTests(unittest.TestCase):
 
 class TransportTests(unittest.TestCase):
     def setUp(self):
-        env = patch.dict(os.environ, {"INSPECTION_MODEL_URL": "https://model.invalid/v1/chat/completions",
+        env = patch.dict(os.environ, {"INSPECTION_AI_PROVIDER": "custom",
+                                      "INSPECTION_MODEL_URL": "https://model.invalid/v1/chat/completions",
                                       "INSPECTION_MODEL": "fixture"}, clear=True)
         env.start()
         self.addCleanup(env.stop)
