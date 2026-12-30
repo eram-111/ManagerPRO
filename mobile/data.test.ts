@@ -141,6 +141,30 @@ test('D2 and report review gates apply before requests and do not require a miss
   assert.equal(network.mock.callCount(), 0);
 });
 
+test('a documented uninspected item allows a move-out report but still blocks repairs', async t => {
+  const noted = editItem(reviewed, 'a', { note: 'Covered in snow, not checked' });
+  const draft = editItem(noted, 'a', { notInspected: true });
+  const { rows, summary } = buildReviewModel(draft);
+  assert.equal(summary.canAdvance, false);
+  assert.equal(rows[0].row.after.rating, null);
+  assert.equal(rows[0].row.change, 'uncomparable');
+  assert.equal(reportBlocker(draft), null);
+  assert.match(reportBlocker({ ...draft, kind: 'move_in' })!, /Rate/);
+  assert.match(reportBlocker({ ...draft, observations: draft.observations.map(o => ({ ...o, note: ' ' })) })!, /reason/);
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url === route + '/comparison') return Response.json({
+      inspectionId: draft.inspectionId, revision: 2, step: 'review', rows: rows.map(r => r.row),
+    });
+    assert.equal(url, route + '/reports');
+    return Response.json({
+      reportId: 'snow', downloadPath: '/v1/inspections/' + draft.inspectionId + '/reports/snow',
+      metadata: { inspectionId: draft.inspectionId, revision: 2, observationDate: unit.moveOutDate },
+      summary: { pairedPhotoItemCount: 0 },
+    });
+  });
+  assert.equal((await createReport(unit, draft, { revision: 2 })).url, route + '/reports/snow');
+});
+
 test('compare the saved decisions and export only the reviewed revision on the same API origin', async t => {
   const draft = attachPhoto(attachPhoto(reviewed, unit, photo('move_in')), unit, photo('move_out'));
   const rows = buildReviewModel(draft).rows.map(entry => entry.row);

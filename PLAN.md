@@ -37,9 +37,11 @@ If time remains before recording, show one useful extra after the four steps. My
 - Filter open tasks first. Show each apartment once, with its highest-priority matching task and count of additional matches. Sort Unsafe → Overdue → Due today → Upcoming → Undated. Break ties by earliest due time, then unit number and building. Preserve filters while navigating tabs and opening an apartment.
 - Filtering Home only changes what the manager sees. It must never suppress reminders, hide Inbox events or change the apartment record.
 
-## Open decisions
+### Move-out report and completion
 
-**Proposed report behavior for the workbook.** Make the comparison report available directly from the saved Review record. It can be finalized for the observation date after all rows are accounted for and all declines are reviewed, with explicit uninspected items shown as “Can't compare”. Exporting the report never advances the repair workflow, closes the inspection task or fills a missing score. This keeps the snow-covered floor unscored in the December 15 report and pending in the app.
+Export the comparison from saved Review once every current item has a rating or a documented reason it was not inspected, and every decline has a final label. Explicitly uninspected items show “Can't compare” with the reason. Exporting the report never advances the repair workflow, closes the inspection task or fills a missing score. This keeps the snow-covered floor unscored in the December 15 report and pending in the app.
+
+## Open decisions
 
 Gemini is the selected AI provider. The server defaults to `gemini-3.1-flash-lite` and requires a private API key for live inference. The mail domain, hosting, retention window, exact reminder time and export columns remain open. Use only fictional data.
 

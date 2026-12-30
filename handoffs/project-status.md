@@ -1,8 +1,8 @@
 # ManagerPRO project status · December 30, 2026
 
-**Integration complete. Submission preparation remains open.** Local main at
+**Integration complete. Submission preparation remains open.** Main at
 `dd626a7` includes `P9-handoff` (`a0dee11`) and `fix/non-p9-review` (`3a096f2`).
-The owner will push main. This update supersedes earlier integration to-do lists.
+The Gemini integration followed in `54a2be9`. Live model verification still needs a server key.
 
 ## What works
 
@@ -21,12 +21,12 @@ The owner will push main. This update supersedes earlier integration to-do lists
   consistency. The [defect register](../demo/device-tests.md#4-defect-register)
   records the evidence for DEF-01 through DEF-15.
 
-## Checks on the merged code
+## Checks after Gemini and the move-out report fix
 
 | Check | Result |
 | --- | --- |
-| Backend | 226 passed |
-| Mobile | 139 passed, none skipped. TypeScript passed. |
+| Backend | 234 passed, including a report download using the original workbook with item 26 unscored. Gemini responses were simulated. |
+| Mobile | 140 passed, none skipped. TypeScript passed. |
 | P9 automated checks | 4 passed, including registered API routes |
 | Expo export | Web, Android and iOS bundles generated |
 | Maple Court sample | 7 rooms, 26 items. 18 worse, 1 better, 5 unchanged, 2 uncomparable. |
@@ -36,12 +36,10 @@ walkthroughs and [local model trial](B3.md) were on earlier revisions.
 
 ## Next steps in order
 
-1. **Resolve the report decision.** The sample's balcony floor (item 26) was
-   covered in snow. Keep it unscored. The app currently requires every current
-   rating for export. The [pending proposal](../PLAN.md#open-decisions) would
-   allow the report to show an explicit uninspected item as “Can't compare”
-   while keeping completion blocked. Until approved, use a separate fully
-   rated fictional visit to rehearse export.
+1. **Rehearse the original sample.** The [move-out report](../PLAN.md#move-out-report-and-completion)
+   now accepts the snow-covered balcony floor (item 26) as **Not inspected**
+   with its reason. Keep it unscored. Check that it appears as “Can't compare”
+   in the report and that repairs remain blocked.
 2. **Rehearse with a real model.** Configure the server privately and request
    explanations for the 18 declines. Review questionable causes such as the
    loose railing, correct a label, reload and verify the saved decision.

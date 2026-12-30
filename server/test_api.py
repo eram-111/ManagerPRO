@@ -199,6 +199,11 @@ class ApiTests(unittest.TestCase):
         exported = self.check(self.api.post(route + "/reports", json={
             "revision": 1, "observationDate": unit["moveInDate"]}), 201)
         self.assertEqual(exported["metadata"]["kind"], "move_in")
+        self.check(self.api.put(route, json=draft(unit, [
+            {"itemId": "1", "state": "not_inspected", "note": "Access blocked"},
+        ], 1)))
+        self.check(self.api.post(route + "/reports", json={
+            "revision": 2, "observationDate": unit["moveInDate"]}), 422)
 
     def test_sample_counts_and_d2_without_guessing_missing_ratings(self):
         # Read the workbook move-out sheet only in this temporary test database.
@@ -214,7 +219,28 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(comparison["rows"][15]["after"]["note"], entries["16"]["E"])
         self.assertIsNone(comparison["rows"][25]["after"]["rating"])
         self.assertEqual(self.check(self.save([], 1, step="repairs"), 422)["unresolvedItemIds"], ["26"])
-        self.check(self.api.post(self.route + "/reports", json=self.report_request), 422)
+        path = self.route + "/reports"
+        missing = self.check(self.api.post(path, json=self.report_request), 422)
+        declines = [row["itemId"] for row in comparison["rows"] if row["change"] == "worse"]
+        self.assertEqual(missing["unresolvedItemIds"], declines)
+
+        # Test-only decisions. The actual inspection requires a manager to review each decline.
+        saved = self.check(self.save([{"itemId": key, "finalLabel": "maintenance"} for key in declines], 1))
+        result = self.check(self.api.post(path, json={**self.report_request, "revision": 2}), 201)
+        self.assertEqual(result["summary"]["counts"], EXPECTED)
+        self.assertEqual(result["summary"]["notInspectedItemIds"], ["26"])
+        self.assertEqual(result["summary"]["readiness"], "reviewed_with_uninspected")
+        html = self.api.get(result["downloadPath"]).get_data(as_text=True)
+        balcony = html.split('<span class="item-id-tag">#26</span>', 1)[1].split("</article>", 1)[0]
+        self.assertIn("Can't compare", balcony)
+        self.assertIn("Covered in snow, not checked", balcony)
+        self.assertIn("No score has been estimated", balcony)
+        self.assertEqual(self.check(self.api.get(self.route)), saved)
+        self.assertEqual(self.check(self.save([], 2, step="repairs"), 422)["unresolvedItemIds"], ["26"])
+        self.check(self.api.get(self.route + "/completion"), 404)
+        self.assertEqual(self.check(self.api.get("/v1/exports/jobs"))["jobs"], [])
+        self.check(self.save([rated("26", 5, observationDate="2026-12-20")], 2))
+        self.assertEqual(self.api.get(result["downloadPath"]).get_data(as_text=True), html)
 
     def test_invalid_json_errors_and_local_web_preflight(self):
         for raw in ('{', '[]', '{"revision":0,"revision":1}', '{"x":NaN}', '{"x":1e999}',
@@ -322,10 +348,10 @@ class ApiTests(unittest.TestCase):
             self.check(self.save([{"itemId": "2", "finalLabel": "damage"}], 1))
             model.assert_called_once()
 
-    def test_report_requires_a_current_review_and_all_ratings(self):
+    def test_report_requires_a_current_review_and_no_pending_observations(self):
         path = self.route + "/reports"
         edits = [rated(item["itemId"]) for item in self.unit["items"]]
-        edits[-1] = {"itemId": edits[-1]["itemId"], "state": "not_inspected", "note": "Blocked"}
+        edits[-1] = {"itemId": edits[-1]["itemId"], "state": "pending", "note": "Blocked"}
         self.check(self.save(edits))
         error = self.check(self.api.post(path, json=self.report_request), 422)
         self.assertEqual(error["unresolvedItemIds"], [edits[-1]["itemId"]])

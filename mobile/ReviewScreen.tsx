@@ -219,7 +219,7 @@ function ReviewItemCard({
 
     {uninspected && (
       <View style={styles.uninspectedBox}>
-        <Text style={styles.warningTitle}>Not inspected — rating required</Text>
+        <Text style={styles.warningTitle}>Not inspected · Rate before repairs</Text>
         <Text style={ui.body}>
           {row.after.note}
           {observedAt || observationDate ? ` · ${formatObservedDate(observedAt ?? observationDate)}` : ''}
@@ -1103,7 +1103,9 @@ export default function Review<D extends ReviewDraft = ReviewDraft>({
       {!summary.canAdvance && (
         <View style={styles.footerHint}>
           <Text style={[ui.caption, { color: palette.brass, fontWeight: '600', flex: 1 }]}>
-            {unratedCount === 1 ? 'Rate 1 remaining item to continue.' : `Rate ${unratedCount} remaining items to continue.`}
+            {draft.kind === 'move_out' && summary.notInspectedItemIds.length === unratedCount && !unresolvedDeclineCount
+              ? 'You can export a report. Rate remaining items before repairs.'
+              : unratedCount === 1 ? 'Rate 1 remaining item to continue.' : `Rate ${unratedCount} remaining items to continue.`}
           </Text>
           <Pressable accessibilityRole="button" hitSlop={8} onPress={jumpToNextUnresolved}>
             <Text style={ui.linkText}>Jump</Text>

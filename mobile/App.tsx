@@ -391,7 +391,9 @@ function ReportScreen({ unit, detail, draft, state, back, exit }: {
         <Text accessibilityRole="header" style={styles.reportHeroTitle}>
           {unit.building} · {unit.unit}
         </Text>
-        <Text style={styles.reportHeroSub}>Saved revision {state.revision} · {summary.totalItems} items rated</Text>
+        <Text style={styles.reportHeroSub}>
+          Saved revision {state.revision} · {summary.totalItems - summary.unratedCurrentItemIds.length} of {summary.totalItems} rated
+        </Text>
       </View>
 
       <View style={ui.card}>
@@ -428,6 +430,9 @@ function ReportScreen({ unit, detail, draft, state, back, exit }: {
       <View style={ui.card}>
         <Text style={ui.heading}>Portable HTML report</Text>
         <Text style={ui.body}>Save the comparison, final labels and uploaded photos in one file. This leaves the inspection open.</Text>
+        {summary.notInspectedItemIds.length > 0 && (
+          <Text style={ui.caption}>Items marked Not inspected appear as “Can’t compare” with your reason. Rate them before moving to repairs.</Text>
+        )}
         {localPhotos && !report && (
           <Text style={ui.warning}>
             Some photos are only on this device. Return to Capture to upload them, or generate the report without them.
@@ -659,7 +664,7 @@ function InspectionFlow({ app, unit, initial, exit, contact }: {
   </>;
 
   const ready = draft.observations.every(row => row.state === 'rated');
-  const reportDisabled = !online || saving || !ready;
+  const reportDisabled = !online || saving || !moveOut || !review || !!reportBlocker(draft);
   const status = saving ? 'Saving…' : !online ? 'Offline · Local draft'
     : dirty ? 'Online · Save draft to sync' : 'Online';
   const dotColor = issue ? palette.brassSolid : !online ? palette.mutedSoft : palette.primaryMid;

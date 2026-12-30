@@ -137,7 +137,7 @@ Abstentions include `{itemId, prompt}` in `unresolved`. Check the inspection, re
 
 HTTP 201 returns `reportId`, `downloadPath`, `filename`, `contentType`, `sizeBytes`, `sha256`, `metadata` and `summary`. GET the relative `downloadPath` on the same API origin to download the immutable HTML, including embedded photos. Later edits leave the saved bytes unchanged.
 
-Save Review before export. All current ratings and all declined-item decisions are required. The [proposal for explicitly uninspected items](../PLAN.md#open-decisions) remains pending. Export never advances a stage, finishes an inspection or queues an Excel workbook.
+Save Review before export. A move-out report accepts rated items and explicit `not_inspected` items with a nonblank reason. Pending items and declines without a final label block export. With documented omissions, `summary.readiness` is `reviewed_with_uninspected` and the HTML shows “Can't compare” with the reason. Move-in baseline reports still require all ratings. Export never advances a stage, finishes an inspection or queues an Excel workbook.
 
 ## Workflow, sync and Excel routes
 

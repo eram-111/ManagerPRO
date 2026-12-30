@@ -233,10 +233,24 @@ def _check_ready(unresolved):
         raise DraftError("Rate every current item before advancing", unresolved=unresolved)
 
 
-def require_ready(db, inspection_id, revision):
-    """Recheck D2 inside the caller's finish transaction before any side effects."""
+def _current_revision(db, inspection_id, revision):
     draft = get_draft(db, inspection_id)
     _check_revision(revision, draft["revision"])
+    return draft
+
+
+def require_report_draft(db, inspection_id, revision):
+    """A move-out comparison can document why a rating was unavailable."""
+    draft = _current_revision(db, inspection_id, revision)
+    if draft["kind"] == "move_in":
+        _check_ready(draft["unresolvedItemIds"])
+    # The report's require_reviewed check rejects pending rows and unlabeled declines.
+    return draft
+
+
+def require_ready(db, inspection_id, revision):
+    """Recheck D2 inside the caller's finish transaction before any side effects."""
+    draft = _current_revision(db, inspection_id, revision)
     _check_ready(draft["unresolvedItemIds"])
     return draft
 

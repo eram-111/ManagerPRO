@@ -373,7 +373,7 @@ def _create_report(db, inspection_id, payload, storage_root):
         abort(422, "Expected a saved revision and observationDate")
     with db:
         db.execute("BEGIN IMMEDIATE")
-        draft = inspections.require_ready(db, inspection_id, payload["revision"])
+        draft = inspections.require_report_draft(db, inspection_id, payload["revision"])
         if draft["step"] == "capture":
             abort(409, "Save Review before requesting a report")
         unit = _unit(db, draft["unitId"])
@@ -384,7 +384,7 @@ def _create_report(db, inspection_id, payload, storage_root):
             property_name=unit["building"], unit=unit["unit"], move_in_date=unit["moveInDate"],
             move_out_date=unit["moveOutDate"], observation_date=payload["observationDate"],
             suggestions=_labels(db, draft), storage_root=storage_root,
-            require_reviewed=True, require_all_rated=True,
+            require_reviewed=True,
         )
         db.execute("""
             INSERT INTO inspection_reports (report_id, inspection_id, revision, filename, html)

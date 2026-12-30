@@ -1,6 +1,6 @@
 import { PhotoDraft, photoFor, photoTarget } from './media';
 import { buildReviewModel, isOpaqueId, toServerDraftPayload } from './review';
-import type { ComparisonRow, Label, LabelSuggestion, ServerDraftPayload } from './review';
+import type { ComparisonRow, Label, LabelSuggestion, ReviewDraft, ServerDraftPayload } from './review';
 import sample from '../shared/move-in.json';
 import snapshot from '../shared/portfolio.json';
 
@@ -178,9 +178,13 @@ export async function saveInspection(
   return revision;
 }
 
-export function reportBlocker(draft: PhotoDraft) {
-  const { summary } = buildReviewModel(draft);
-  if (draft.step !== 'review' || !summary.totalItems || !summary.canAdvance) return 'Rate every current item in Review.';
+export function reportBlocker(draft: ReviewDraft) {
+  const { rows, summary } = buildReviewModel(draft);
+  if (draft.step !== 'review' || !summary.totalItems) return 'Save Review before exporting.';
+  if (rows.some(entry => entry.needsRating && !(draft.kind === 'move_out' &&
+      entry.afterState === 'not_inspected' && entry.row.after.note.trim()))) {
+    return 'Rate each item or mark it Not inspected with a reason.';
+  }
   if (summary.unresolvedDeclineItemIds.length) return 'Choose a final label for each decline in Review.';
   return null;
 }
