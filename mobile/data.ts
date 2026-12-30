@@ -50,7 +50,7 @@ export class InspectionError extends Error {
   constructor(message: string, readonly status = 0) { super(message); }
 }
 
-async function request<T>(path: string, method: 'GET' | 'PUT' | 'POST', body?: unknown): Promise<T> {
+export async function request<T>(path: string, method: 'GET' | 'PUT' | 'POST', body?: unknown): Promise<T> {
   const base = apiOrigin();
   if (!base) throw new InspectionError('No inspection server configured.');
   const abort = new AbortController();
@@ -66,7 +66,7 @@ async function request<T>(path: string, method: 'GET' | 'PUT' | 'POST', body?: u
         : 'The server could not process this inspection. Retry or work locally.';
       throw new InspectionError(message, response.status);
     }
-    return await response.json();
+    return response.status === 204 ? undefined as T : await response.json();
   } catch (error) {
     if (error instanceof InspectionError) throw error;
     throw new InspectionError('Could not reach the inspection server. Check the connection and retry.');

@@ -6,12 +6,25 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "plugins": [
-      ["expo-image-picker", {
-        "cameraPermission": "Take a photo of the selected inspection item.",
-        "photosPermission": "Attach a photo to the selected inspection item.",
-        "microphonePermission": false
-      }]
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Take a photo of the selected inspection item.",
+          "photosPermission": "Attach a photo to the selected inspection item.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Record an observation for this inspection room."
+        }
+      ],
+      "expo-sqlite",
+      "expo-notifications"
     ],
-    "ios": { "supportsTablet": true }
+    "ios": {
+      "supportsTablet": true
+    }
   }
 }

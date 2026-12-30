@@ -1,18 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BackHandler, FlatList, Image, Linking, Platform, Pressable, ScrollView, StatusBar, Text, TextInput, View } from 'react-native';
+import { BackHandler, FlatList, Image, Linking, Pressable, ScrollView, StatusBar, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import Feather from '@expo/vector-icons/Feather';
-import { randomUUID } from 'expo-crypto';
 import {
-  InspectionError, InspectionUnit, LocalDraft, Portfolio, SaveState, Task, Unit, apiOrigin, bundled,
-  createReport, inspectionUnit, read, reportBlocker, saveInspection, shortDate,
+  Action, ContactPanel, Directory, ReplyPanel, Route, Runtime, SyncPanel, UnitPanel, pickPhoto, useBack, usePhone,
+} from './Workspace';
+import { Visit, VisitState, finishVisit, persistVisit, rememberVisit, reportKey, selectionKey, stageKey, syncEvidenceStatus } from './workflow';
+import type { StoredUnit } from './storage';
+import { settings } from './native';
+import Voice from './Voice';
+import Repairs from './Repairs';
+import { loadRoomAIState, repairSuggestionsForP1 } from './voiceModel';
+import {
+  InspectionError, InspectionUnit, LocalDraft, SaveState, Task, Unit, apiOrigin,
+  createReport, reportBlocker, shortDate,
 } from './data';
-import { CaptureStep, InspectionProps, InspectionRoute } from './Inspection';
+import { CaptureStep, ManualItem } from './Inspection';
 import { Photo, previewUri, releasePreview } from './media';
 import Review from './Review';
-import { buildReviewModel } from './review';
+import { buildReviewModel, setReviewRating, setReviewNote, markReviewNotInspected } from './review';
 import { ink, line, muted, teal, ui } from './theme';
-import Apartment from './Apartment';
 import Inbox from './Inbox';
 import { Filters, InboxSection, allWork, toggleCategory, urgency, urgencyOrder, workQueue, workTypes } from './work';
 
@@ -62,48 +69,6 @@ function UnitCard({ unit, task, more, open, asOf }: {
   </Pressable>;
 }
 
-function useInspectionUnit(unit: Unit, draft: LocalDraft) {
-  const [detail, setDetail] = useState<InspectionUnit>();
-  const [issue, setIssue] = useState('');
-  useEffect(() => {
-    let sequence = 0;
-    async function refresh() {
-      const ticket = ++sequence;
-      if (Platform.OS === 'web' && !navigator.onLine) {
-        setDetail(undefined);
-        return;
-      }
-      try {
-        const data = await inspectionUnit(unit, draft);
-        if (ticket === sequence) {
-          setDetail(data);
-          setIssue('');
-        }
-      } catch (error) {
-        if (ticket === sequence) {
-          setDetail(undefined);
-          setIssue(error instanceof InspectionError && error.status === 409 ? error.message : '');
-        }
-      }
-    }
-    refresh();
-    const timer = setInterval(refresh, 15000);
-    if (Platform.OS === 'web') {
-      window.addEventListener('online', refresh);
-      window.addEventListener('offline', refresh);
-    }
-    return () => {
-      ++sequence;
-      clearInterval(timer);
-      if (Platform.OS === 'web') {
-        window.removeEventListener('online', refresh);
-        window.removeEventListener('offline', refresh);
-      }
-    };
-  }, [unit, draft.inspectionId]);
-  return { detail, issue };
-}
-
 function ReviewPhoto({ photo }: { photo: Photo }) {
   const [uri, setUri] = useState<string>();
   const [missing, setMissing] = useState(false);
@@ -149,7 +114,9 @@ function ReportScreen({ unit, detail, draft, state, back, exit }: {
     setBusy(true);
     setError('');
     try {
-      setReport(await createReport(detail, draft, state));
+      const result = await createReport(detail, draft, state);
+      setReport(result);
+      settings.setItem(reportKey(draft.inspectionId), result.url);
     } catch (err) {
       setError(err instanceof InspectionError ? err.message : 'Could not generate the report. Retry from Review.');
     } finally {
@@ -197,154 +164,318 @@ function ReportScreen({ unit, detail, draft, state, back, exit }: {
   </>;
 }
 
-function InspectionFlow({ unit, draft: initial, change: persist, saveFailed, exit }: InspectionProps) {
-  // Keep M3's edit snapshot stable when only the network acknowledgement
-  // changes. M1 stores both together so an interrupted PUT survives restart.
-  const local: LocalDraft = initial;
-  const session = useRef({ draft: local, server: local.server ?? { revision: 0 } }).current;
-  const { draft, server } = session;
-  const { detail, issue } = useInspectionUnit(unit, draft);
+function InspectionFlow({ app, unit, initial, exit, contact }: {
+  app: Runtime; unit: StoredUnit; initial: VisitState; exit: () => void; contact: () => void;
+}) {
+  const [draft, setDraft] = useState(initial.draft);
+  const [saved, setSaved] = useState(initial.saved);
+  const [selection, setSelection] = useState(initial.selection);
+  const [page, setPage] = useState<'inspection' | 'report' | 'repairs' | 'room'>(
+    initial.repairs ? 'repairs' : 'inspection');
+  const [focus, setFocus] = useState<string>();
+  const [room, setRoom] = useState('');
+  const [issue, setIssue] = useState('');
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [report, setReport] = useState(false);
+  const [dirty, setDirty] = useState(initial.saved.dirty);
+  const [saveFailed, setFailed] = useState(false);
+  const current = useRef(draft);
+  const writes = useRef(Promise.resolve());
+  const failed = useRef(false);
   const mounted = useRef(true);
-  const inFlight = useRef(false);
+  const busy = useRef(false);
+  const id = draft.inspectionId;
+  const moveOut = draft.kind === 'move_out';
+  const online = app.online;
+  const detail = { ...unit, tenancyId: saved.tenancyId, baselineId: saved.baselineId ?? undefined };
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+    if (app.status.syncing || (page === 'inspection' && draft.step === 'review')) return;
+    let active = true;
+    const base = current.current;
+    syncEvidenceStatus(app.repo, base).then(refreshed => {
+      if (!active || !mounted.current || current.current !== base || refreshed === base) return;
+      current.current = refreshed;
+      setDraft(refreshed);
+      rememberVisit(settings, refreshed);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [app.repo, app.status.syncing, app.status.pendingCount, page, draft.step]);
 
-  function store() {
-    const updated: LocalDraft = { ...session.draft, server: session.server };
-    return persist(updated);
-  }
-
-  function change(next: LocalDraft) {
-    const previous = session.draft;
-    if (previous.observations !== next.observations || previous.step !== next.step || previous.photos !== next.photos) {
-      session.server = { ...session.server, dirty: true };
+  function change(next: Visit) {
+    const last = current.current;
+    if (last.inspectionId !== next.inspectionId || next.unitId !== unit.unitId || !mounted.current) return false;
+    if (next === last && !failed.current) return true;
+    current.current = next;
+    setDraft(next);
+    setIssue('');
+    try { rememberVisit(settings, next); }
+    catch {
+      setFailed(true);
+      failed.current = true;
+      return false;
     }
-    session.draft = next;
-    return store();
-  }
-
-  async function sync(next: LocalDraft) {
-    if (!detail) throw new InspectionError('Connect to save Review on the server. You can still save a local draft.');
-    if (inFlight.current) throw new InspectionError('A save is already in progress.');
-    inFlight.current = true;
-    setSaving(true);
-    setError('');
-    try {
-      const revision = await saveInspection(detail, next, session.server, checkpoint => {
-        if (!mounted.current) throw new InspectionError('Save interrupted.');
-        session.server = next === session.draft ? checkpoint : { ...checkpoint, dirty: true };
-        if (!store()) throw new InspectionError('Check device storage and retry the save.');
-      }, randomUUID);
-      if (!mounted.current || next !== session.draft) {
-        throw new InspectionError('The draft changed while saving. Save again to include your latest edits.');
+    if (!failed.current && last.step === next.step && last.room === next.room &&
+        last.skippedAI === next.skippedAI && last.observations === next.observations &&
+        last.photos === next.photos && last.voices === next.voices) return true;
+    setDirty(true);
+    writes.current = writes.current.then(async () => {
+      try {
+        const updated = await persistVisit(app, unit, next);
+        failed.current = false;
+        if (mounted.current) { setFailed(false); setSaved(updated); }
+      } catch {
+        failed.current = true;
+        if (mounted.current) setFailed(true);
       }
-      return { revision };
-    } finally {
-      inFlight.current = false;
-      if (mounted.current) setSaving(false);
-    }
+    });
+    return true;
   }
 
-  async function saveAndExit() {
-    if (inFlight.current || !store() || saveFailed) return;
-    try {
-      if (detail) await sync(draft);
-      if (mounted.current) exit();
-    } catch (err) {
-      if (mounted.current) setError(err instanceof InspectionError ? err.message : 'Save failed. Retry or keep a local copy.');
+  async function flush(next: Visit, remote: boolean) {
+    await writes.current;
+    if (failed.current || current.current !== next) throw new Error('Check the latest edits and retry saving.');
+    if (remote) await app.sync();
+    const record = await app.repo.getInspection(id);
+    if (!mounted.current || !record || next !== current.current ||
+        record.observations.some(row => {
+          const local = next.observations.find(o => o.itemId === row.itemId);
+          return !local || local.state !== row.state || local.note !== row.note || local.rating !== row.rating ||
+            local.finalLabel !== row.finalLabel || JSON.stringify(local.mediaIds) !== JSON.stringify(row.mediaIds);
+        })) throw new Error('The draft changed. Reopen the inspection before continuing.');
+    setSaved(record);
+    setDirty(record.dirty);
+    if (remote && (record.dirty || !record.revision)) {
+      throw new Error('Saved locally. Check sync before using the server.');
     }
+    return record;
   }
 
-  if (report) return <ReportScreen unit={unit} detail={detail} draft={draft} state={server}
-    back={() => setReport(false)} exit={exit} />;
+  async function syncDraft(next: Visit) {
+    const record = await flush(next, true);
+    return { revision: record.revision };
+  }
 
-  const ready = draft.step === 'review' && draft.observations.every(row => row.state === 'rated');
-  const status = saving ? 'Saving to server…' : !detail ? 'Offline · Local draft'
-    : ready ? 'Save & Next opens the inspection report' : 'Online · Save draft to sync';
-  return <>
-    {(error || issue || saving || ready || draft.step === 'capture') && <View style={ui.syncBar}>
-      <Text accessibilityLiveRegion="polite" style={[ui.caption, { flex: 1 }, !!(error || issue) && ui.warning]}>
-        {error || issue || status}
-      </Text>
-      {error && !saveFailed && <Pressable accessibilityRole="button" onPress={exit} style={{ justifyContent: 'center', minHeight: 44 }}>
-        <Text style={ui.actionText}>Exit locally</Text>
-      </Pressable>}
-    </View>}
-    {draft.step === 'capture' ? <CaptureStep unit={detail ?? unit} draft={draft} change={change}
-      saveFailed={saveFailed} exit={saveAndExit} />
-      : <Review unit={unit} draft={draft} change={change} online={!!detail} saveFailed={saveFailed}
-        serverRevision={server.dirty || server.pending ? null : server.revision}
-        suggestions={draft.suggestions} onSuggestionsChange={suggestions => change({ ...session.draft, suggestions })}
-        syncDraft={sync} apiBaseUrl={apiOrigin()}
-        renderItemEvidence={draft.photos?.length ? itemId => {
-          const photos = draft.photos!.filter(photo => photo.itemId === itemId);
-          return photos.length ? <View style={ui.row}>
+  function run(job: () => Promise<void>) {
+    if (busy.current) return;
+    busy.current = true;
+    setSaving(true);
+    setIssue('');
+    job().catch(err => {
+      if (mounted.current) setIssue(err instanceof Error && err.message.startsWith('Saved locally')
+        ? err.message : 'Check the latest edits and retry. Your draft stays on this device.');
+    }).finally(() => { busy.current = false; if (mounted.current) setSaving(false); });
+  }
+
+  async function refreshEvidence() {
+    const base = current.current;
+    const refreshed = await syncEvidenceStatus(app.repo, base);
+    if (mounted.current && current.current === base && refreshed !== base) {
+      current.current = refreshed;
+      setDraft(refreshed);
+      rememberVisit(settings, refreshed);
+    }
+    return refreshed;
+  }
+
+  function save(next: Visit = current.current) {
+    run(async () => { await flush(next, false); if (online) await app.sync(); exit(); });
+  }
+
+  async function advance(next: Visit) {
+    if (!next.observations.every(o => o.state === 'rated')) throw new Error('Rate every item first.');
+    await flush(next, false);
+    await refreshEvidence();
+    settings.setItem(stageKey(id), 'yes');
+    setPage('repairs');
+  }
+
+  function backToReview() {
+    settings.setItem(stageKey(id), 'no');
+    setPage('inspection');
+  }
+
+  function retake(itemId: string) {
+    const item = draft.items.find(i => i.itemId === itemId);
+    if (!item) return;
+    setFocus(itemId);
+    change({ ...draft, step: 'capture', room: item.room });
+    setPage('inspection');
+  }
+
+  const voice = (name: string) => <Voice key={name} unit={detail} room={name} draft={draft} change={change}
+    online={online} saveFailed={saveFailed} serverRevision={dirty ? 0 : saved.revision}
+    storage={settings} syncDraft={syncDraft} apiBaseUrl={apiOrigin()} onRequestPhotoRetake={retake}
+    onSkipAI={!moveOut ? () => change({ ...current.current, skippedAI: true, step: 'review' }) : undefined} />;
+  const rooms = [...new Set(draft.items.map(item => item.room))];
+
+  useBack(() => {
+    if (page !== 'inspection') backToReview();
+    else if (draft.step === 'review') change({ ...draft, step: 'capture' });
+    else save();
+  });
+  if (page === 'report' && moveOut && saved.baselineId) {
+    return <ReportScreen unit={unit} draft={draft as LocalDraft} state={saved}
+      detail={online ? { ...detail, items: draft.items, inspectionId: id,
+        baselineId: saved.baselineId, inspectionKind: 'move_out' } : undefined} back={backToReview} exit={exit} />;
+  }
+  if (page === 'repairs') {
+    const suggestions = dirty ? [] : repairSuggestionsForP1(loadRoomAIState(id, settings), draft, saved.revision);
+    return <Repairs draft={draft} unit={unit} online={online} revision={saved.revision || saved.localRevision}
+      savedState={dirty ? 'Saved locally' : 'Saved'} suggestions={suggestions}
+      completionDate={app.snapshot.portfolio.units.find(u => u.unitId === unit.unitId)?.localDay}
+      initialSelectedItemIds={selection?.selectedItemIds} initialItemActions={selection?.itemActions}
+      initialManualDirty={selection?.manualDirty} initialSuggestionItemIds={selection?.suggestionItemIds}
+      onSelectionChange={value => { setSelection(value); settings.setItem(selectionKey(id), JSON.stringify(value)); }}
+      onBack={backToReview} onSaveDraft={() => save()}
+      onFinish={async request => {
+        await flush(current.current, false);
+        const receipt = await finishVisit(app.repo, current.current, request);
+        settings.setItem(stageKey(id), 'no');
+        return receipt;
+      }}
+      onComplete={result => {
+        void app.session.refresh(false).then(() => app.sync()).catch(() => {});
+        if (result.workOrderId) contact();
+        else exit();
+      }} />;
+  }
+  if (page === 'room') return <>
+    <View style={ui.header}><Action label="Back to Review" run={backToReview} />
+      <Text style={ui.heading}>Room evidence</Text></View>
+    <ScrollView contentContainerStyle={ui.list}>
+      <View style={[ui.row, { flexWrap: 'wrap' }]}>{rooms.map(name =>
+        <Action key={name} label={name} run={() => setRoom(name)} />)}</View>
+      {!!room && voice(room)}
+    </ScrollView>
+  </>;
+
+  const status = saving ? 'Saving…' : !online ? 'Offline · Local draft'
+    : dirty ? 'Online · Save draft to sync' : 'Online';
+  const bar = <View style={[ui.syncBar, { flexWrap: 'wrap' }]}>
+    <Text accessibilityLiveRegion="polite" style={[ui.caption, issue && ui.warning]}>{issue || status}</Text>
+    {saveFailed && <Action label="Retry local save" run={() => change(draft)} />}
+    {draft.step === 'review' && <>
+      {moveOut && <Action label="Report" disabled={!online || saving || !draft.observations.every(o => o.state === 'rated')}
+        run={() => run(async () => { await flush(current.current, true); await refreshEvidence(); setPage('report'); })} />}
+      {!draft.skippedAI && <Action label="Room AI" run={() => { void refreshEvidence(); setRoom(draft.room ?? rooms[0]); setPage('room'); }} />}
+    </>}
+  </View>;
+
+  if (!moveOut) {
+    const review = draft.step === 'review';
+    const ready = draft.observations.every(row => row.state === 'rated');
+    const back = () => review ? change({ ...draft, step: 'capture' }) :
+      draft.room ? change({ ...draft, room: null }) : save();
+    return <>{bar}
+      <View style={ui.header}>
+        <View style={ui.between}><Action label="Back" run={back} /><Action label="Save draft" run={() => save()} /></View>
+        <Text style={ui.kicker}>MOVE-IN · {unit.building} · {unit.unit}</Text>
+        <Text style={ui.heading}>{review ? 'Review move-in' : draft.room ?? 'Rooms'} · {draft.observations.filter(o => o.state === 'rated').length}/{draft.items.length} rated</Text>
+      </View>
+      <ScrollView contentContainerStyle={ui.list}>
+        {rooms.filter(name => review || !draft.room || draft.room === name).map(name =>
+          !review && !draft.room ? <Action key={name} label={name} run={() => change({ ...draft, room: name })} />
+            : <View key={name} style={{ gap: 8 }}>
+              <Text style={ui.heading}>{name}</Text>
+              {!review && voice(name)}
+              {draft.items.filter(i => i.room === name).map(item => {
+                const itemId = item.itemId;
+                const photo = draft.photos?.find(p => p.itemId === itemId);
+                return <ManualItem key={itemId} moveIn item={item} current={draft.observations.find(o => o.itemId === itemId)!}
+                  edit={value => change('rating' in value ? setReviewRating(draft, itemId, value.rating)
+                    : 'note' in value ? setReviewNote(draft, itemId, value.note)
+                    : markReviewNotInspected(draft, itemId))}>
+                  {photo && <ReviewPhoto photo={photo} />}
+                  {!review && <Action label={photo ? 'Retake photo' : 'Attach photo'} run={() => run(async () => {
+                    const next = await pickPhoto({ kind: 'move_in', owner: { unitId: unit.unitId,
+                      inspectionId: id, tenancyId: saved.tenancyId }, itemId, room: name, observationDate: unit.moveInDate });
+                    if (!next || current.current !== draft) return;
+                    change({ ...draft, photos: [...draft.photos?.filter(p => p !== photo) ?? [], next],
+                      observations: draft.observations.map(row => row.itemId === itemId ? { ...row,
+                        mediaIds: [...row.mediaIds.filter(k => k !== photo?.mediaId), next.mediaId] } : row) });
+                  })} />}
+                </ManualItem>;
+              })}
+            </View>)}
+      </ScrollView>
+      <Action primary label={review ? 'Save & Next' : 'Review move-in'} disabled={review && !ready}
+        run={() => review ? run(() => advance(draft)) : change({ ...draft, step: 'review' })} />
+    </>;
+  }
+  return <>{bar}
+    {draft.step === 'capture' ? <CaptureStep unit={detail} draft={draft as LocalDraft} change={change}
+      saveFailed={saveFailed} exit={() => save()} focusItem={focus} roomTools={draft.room && voice(draft.room)} />
+      : <Review draft={draft} unit={unit} change={change} online={online} saveFailed={saveFailed}
+        serverRevision={dirty ? null : saved.revision} suggestions={draft.suggestions}
+        onSuggestionsChange={suggestions => change({ ...current.current, suggestions })}
+        syncDraft={online ? syncDraft : undefined} apiBaseUrl={apiOrigin()}
+        renderItemEvidence={itemId => {
+          const photos = draft.photos?.filter(photo => photo.itemId === itemId);
+          return photos?.length ? <View style={ui.row}>
             {photos.map(photo => <ReviewPhoto key={photo.mediaId} photo={photo} />)}
           </View> : null;
-        } : undefined}
-        onBack={() => change({ ...draft, step: 'capture' })}
-        onSaveDraft={saveAndExit}
-        onAdvance={async next => {
-          if (next !== session.draft || inFlight.current) throw new InspectionError('Save your latest edits first.');
-          if (session.server.dirty || !session.server.revision) await sync(next);
-          setReport(true);
-        }} />}
+        }}
+        onBack={() => change({ ...draft, step: 'capture' })} onSaveDraft={save} onAdvance={advance} />}
   </>;
 }
 
 function Workspace() {
   const [tab, setTab] = useState<Tab>('Home');
-  const [selected, setSelected] = useState<Unit>();
-  const [portfolio, setPortfolio] = useState(bundled);
-  const [source, setSource] = useState('Sample data');
+  const [route, navigate] = useState<Route>();
+  const { runtime: app, failure, retry } = usePhone(navigate);
   const [filters, setFilters] = useState<Filters>(allWork);
   const [section, setSection] = useState<InboxSection>('Moves');
   const [query, setQuery] = useState('');
   const [tradeQuery, setTradeQuery] = useState('');
+  if (failure || !app) return <View style={ui.header}>
+    <Text style={ui.title}>Inspections</Text>
+    <Text style={ui.body}>{failure ? 'Could not open local records. Check storage and settings.' : 'Opening local records…'}</Text>
+    {failure && <Action label="Retry" run={retry} />}
+  </View>;
 
-  useEffect(() => {
-    read<Portfolio>('/portfolio').then(data => {
-      if (data.version === 1) {
-        setPortfolio(data);
-        setSource('Demo API');
-      }
-    }).catch(() => setSource('Local demo'));
-  }, []);
-
-  const { units, contractors, asOf } = portfolio;
+  const { portfolio } = app.snapshot;
+  const { units, asOf } = portfolio;
+  const { status } = app;
   const search = tab === 'Search';
   const directory = tab === 'Contractors';
-  const needle = (directory ? tradeQuery : query).toLowerCase().trim();
-  const matches = (value: string) => needle.split(/\s+/).every(word => value.toLowerCase().includes(word));
-  const results = units.filter(u => matches(u.building + ' ' + u.unit));
+  const results = units.filter(u => query.toLowerCase().trim().split(/\s+/).every(word =>
+    (u.building + ' ' + u.unit).toLowerCase().includes(word)));
   const queue = tab === 'Home' ? workQueue(units, asOf, filters) : [];
   const hasFilters = filters.types.length + filters.urgency.length > 0;
-
-  if (selected) return <InspectionRoute.Provider value={InspectionFlow}>
-    <Apartment key={selected.unitId} unit={selected} back={() => setSelected(undefined)} />
-  </InspectionRoute.Provider>;
-
+  const open = (unit: Unit) => navigate({ screen: 'unit', unitId: unit.unitId });
+  if (route?.screen === 'sync') return <SyncPanel app={app} back={() => navigate(undefined)} />;
+  if (route?.screen === 'visit') {
+    const { unit, state } = route;
+    return <InspectionFlow app={app} key={state.draft.inspectionId} unit={unit} initial={state}
+      exit={() => open(unit)} contact={() => navigate({ screen: 'picker',
+        unitId: unit.unitId, inspectionId: state.draft.inspectionId })} />;
+  }
+  if (route?.screen === 'thread') return <ReplyPanel app={app} route={route} back={() => navigate(undefined)} />;
+  if (route) {
+    const unit = units.find(u => u.unitId === route.unitId);
+    if (!unit) return <Action label="Return to Home" run={() => navigate(undefined)} />;
+    if (route.screen === 'unit') return <UnitPanel key={unit.unitId} app={app} unit={unit} navigate={navigate} />;
+    return <ContactPanel app={app} route={route} unit={unit} navigate={navigate} />;
+  }
+  const source = !app.online ? 'Offline' : status.syncing ? 'Syncing…' :
+    status.conflictCount ? 'Resolve conflict' : status.failedCount ? 'Sync failed' :
+    status.lastSyncError ? 'Sync incomplete' : 'Online';
   return <>
     <View style={ui.header}>
       <View style={ui.between}>
-        <View style={ui.row}>
-          <Feather name="layers" size={19} color={teal}/>
-          <Text style={ui.kicker}>INSPECTIONS</Text>
-        </View>
-        <Text style={ui.caption}>{source} · {shortDate(asOf)}</Text>
+        <View style={ui.row}><Feather name="layers" size={19} color={teal} />
+          <Text style={ui.kicker}>INSPECTIONS</Text></View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Sync and reminders"
+          onPress={() => navigate({ screen: 'sync' })} style={[ui.row, { minHeight: 44, flexShrink: 1 }]}>
+          <Feather name={app.online ? 'refresh-cw' : 'wifi-off'} size={16} color={teal} />
+          <Text style={[ui.caption, { flexShrink: 1 }]}>{source}{status.pendingCount ? ' · ' + status.pendingCount + ' pending' : ''}</Text>
+        </Pressable>
       </View>
-      <Text style={ui.title}>{headings[tab]}</Text>
-      {(search || directory) && <View style={[ui.row, ui.field]}>
-        <Feather name="search" color={muted} size={19} />
-        <TextInput value={directory ? tradeQuery : query} placeholderTextColor={muted}
-          onChangeText={directory ? setTradeQuery : setQuery}
-          accessibilityLabel={directory ? 'Search contractors' : 'Search apartments'}
-          placeholder={directory ? 'Company or trade' : 'Building or unit number'}
+      {!directory && <Text style={ui.title}>{headings[tab]}</Text>}
+      {search && <View style={[ui.row, ui.field]}>
+        <Feather name="search" size={19} color={muted} />
+        <TextInput value={query} placeholderTextColor={muted} onChangeText={setQuery}
+          accessibilityLabel="Search apartments" placeholder="Building or unit number"
           style={{ flex: 1, minHeight: 48, color: ink, fontSize: 16 }} />
       </View>}
       {tab === 'Home' && <>
@@ -359,21 +490,16 @@ function Workspace() {
           </Pressable>}
         </View>
       </>}
-      {search && <Text style={ui.caption}>{results.length} apartments</Text>}
+      {search && <Text style={ui.caption}>{results.length} {results.length === 1 ? 'apartment' : 'apartments'}</Text>}
     </View>
-    {tab === 'Inbox' ? <Inbox portfolio={portfolio} section={section} selectSection={setSection} open={setSelected} />
-      : directory ? <FlatList contentContainerStyle={ui.list} key="directory"
-      data={contractors.filter(c => matches(c.name + ' ' + c.trade))}
-      keyExtractor={item => item.contractorId} ListEmptyComponent={<Text>No contractors found</Text>}
-      renderItem={({ item }) => <View style={ui.card}>
-        <Text style={ui.kicker}>{item.trade.toUpperCase()}</Text>
-        <Text style={ui.heading}>{item.name}</Text>
-        <Text style={ui.caption}>{item.phone} · {item.email}</Text>
-      </View>} />
-      : <FlatList<{ unit: Unit; task?: Task; more?: number }> key={tab + JSON.stringify(filters)} contentContainerStyle={ui.list}
+    {tab === 'Inbox' ? <Inbox portfolio={portfolio} section={section} selectSection={setSection} open={open}
+      markRead={entry => { void app.session.markRead(entry).catch(() => {}); }}
+      openThread={(threadId, replyId, unit) => navigate({ screen: 'thread', unitId: unit.unitId, threadId, replyId })} />
+      : directory ? <Directory app={app} query={tradeQuery} search={setTradeQuery} />
+      : <FlatList<{ unit: Unit & { localDay?: string }; task?: Task; more?: number }> key={tab + JSON.stringify(filters)} contentContainerStyle={ui.list}
         keyboardShouldPersistTaps="handled" data={search ? results.map(unit => ({ unit })) : queue}
         keyExtractor={item => item.unit.unitId} ListEmptyComponent={<Text>No matching apartments</Text>}
-        renderItem={({ item }) => <UnitCard {...item} asOf={asOf} open={() => setSelected(item.unit)} />} />}
+        renderItem={({ item }) => <UnitCard {...item} asOf={item.unit.localDay ?? asOf} open={() => open(item.unit)} />} />}
     <View style={{ flexDirection: 'row', backgroundColor: 'white', borderTopWidth: 1, borderColor: line }}>
       {(Object.keys(tabs) as Tab[]).map(name => {
         const color = name === tab ? teal : muted;

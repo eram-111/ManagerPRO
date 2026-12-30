@@ -15,11 +15,14 @@ export type InspectionProps = {
   change: (next: Draft) => boolean;
   saveFailed: boolean;
   exit: () => void;
+  roomTools?: React.ReactNode;
+  focusItem?: string;
 };
 
 const conditions = ['Unsafe', 'Poor', 'Fair', 'Good', 'Excellent'];
 
-function ManualItem({ item, current, edit, children }: {
+export function ManualItem({ item, current, edit, children, moveIn }: {
+  moveIn?: boolean;
   item: Item;
   current: Observation;
   edit: (value: Edit) => void;
@@ -31,14 +34,14 @@ function ManualItem({ item, current, edit, children }: {
   return <View style={ui.card}>
     <View style={ui.between}>
       <Text style={[ui.heading, { flex: 1 }]}>{item.name}</Text>
-      <Text style={ui.caption}>Move-in · {item.rating === null ? 'Unrated' : item.rating + '/5'}</Text>
+      {!moveIn && <Text style={ui.caption}>Move-in · {item.rating === null ? 'Unrated' : item.rating + '/5'}</Text>}
     </View>
     {uninspected && <View style={styles.notice}>
       <Text style={styles.warning}>Not inspected · {current.note}</Text>
       <Text style={ui.body}>Rate this item after inspecting it to continue.</Text>
     </View>}
-    <Text style={ui.body}>{current.rating ? 'Move-out · ' + conditions[current.rating - 1] : 'Rate item'}</Text>
-    <View style={styles.scores} accessibilityRole="radiogroup" accessibilityLabel={item.name + ' move-out rating'}>
+    <Text style={ui.body}>{current.rating ? (moveIn ? 'Move-in · ' : 'Move-out · ') + conditions[current.rating - 1] : 'Rate item'}</Text>
+    <View style={styles.scores} accessibilityRole="radiogroup" accessibilityLabel={item.name + (moveIn ? ' move-in rating' : ' move-out rating')}>
       {scores.map(score => {
         const selected = current.rating === score;
         return <Pressable key={score} accessibilityRole="radio" aria-checked={selected}
@@ -51,7 +54,7 @@ function ManualItem({ item, current, edit, children }: {
     </View>
     {!uninspected && <>
       <TextInput ref={note} multiline value={current.note} placeholder="Add a note or reason"
-        placeholderTextColor={muted} accessibilityLabel={item.name + ' move-out note'}
+        placeholderTextColor={muted} accessibilityLabel={item.name + (moveIn ? ' move-in note' : ' move-out note')}
         style={[ui.field, styles.note]} onChangeText={text => {
           if (text.trim()) setNeedReason(false);
           edit({ note: text });
@@ -94,7 +97,7 @@ export default function Inspection(props: InspectionProps) {
   return <Screen {...props} />;
 }
 
-export function CaptureStep({ unit, draft, change, saveFailed, exit }: InspectionProps) {
+export function CaptureStep({ unit, draft, change, saveFailed, exit, roomTools, focusItem }: InspectionProps) {
   const [confirming, setConfirming] = useState(false);
   const { rooms, room, next, remaining, total } = progress(draft);
   const review = draft.step === 'review';
@@ -149,13 +152,15 @@ export function CaptureStep({ unit, draft, change, saveFailed, exit }: Inspectio
       </View>}
     </View>
 
-    <ScrollView key={JSON.stringify([draft.step, draft.room])} contentContainerStyle={ui.list}
+    <ScrollView key={JSON.stringify([draft.step, draft.room, focusItem])} contentContainerStyle={ui.list}
       keyboardShouldPersistTaps="handled">
       {draft.skippedAI && <Text style={ui.caption}>AI skipped · Enter ratings manually.</Text>}
       {room ? <>
         <Text style={ui.body}>{room.remaining} of {room.rows.length} left in this room</Text>
         <Text style={ui.caption}>1 Unsafe · 2 Poor · 3 Fair · 4 Good · 5 Excellent</Text>
-        {room.rows.map(({ item, current }) => <ManualItem key={item.itemId} item={item} current={current}
+        {roomTools}
+        {focusItem && <Text style={ui.warning}>Retake the photo for {room.rows.find(row => row.item.itemId === focusItem)?.item.name} below.</Text>}
+        {[...room.rows].sort((a, b) => Number(b.item.itemId === focusItem) - Number(a.item.itemId === focusItem)).map(({ item, current }) => <ManualItem key={item.itemId} item={item} current={current}
           edit={value => change(editItem(draft, item.itemId, value))}>
           <Capture unit={unit} draft={draft} item={item} change={change} saveFailed={saveFailed} />
         </ManualItem>)}
