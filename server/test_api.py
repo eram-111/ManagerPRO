@@ -4,6 +4,7 @@ from base64 import b64encode
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -16,7 +17,7 @@ from openpyxl import load_workbook
 
 from demo.check import EXPECTED, WORKBOOK, rating, read_sheet
 from server import mail
-from server.api import create_app
+from server.api import _load_settings, create_app
 from server.seed import ROOT, seed
 from server.suggestions import SuggestionError
 from server.test_media import fake_wav
@@ -73,6 +74,16 @@ class ApiTests(unittest.TestCase):
 
     def save(self, observations, revision=0, **changes):
         return self.api.put(self.route, json=draft(self.unit, observations, revision, **changes))
+
+    def test_root_env_is_optional_and_never_overrides_process_settings(self):
+        with patch("server.api.ROOT", self.path.parent), patch.dict(os.environ, {"INSPECTION_PORT": "8100"}, clear=True):
+            self.assertEqual(_load_settings(), {})
+            (self.path.parent / ".env").write_text(
+                'INSPECTION_BUILDING_ZONES={"Maple Court":"America/Toronto"}\n'
+                'INSPECTION_PORT=8001\nINSPECTION_MODEL=local-example\n', encoding="utf-8")
+            self.assertEqual(_load_settings(), {"Maple Court": "America/Toronto"})
+            self.assertEqual(os.environ["INSPECTION_PORT"], "8100")
+            self.assertEqual(os.environ["INSPECTION_MODEL"], "local-example")
 
     def test_shared_contract_examples(self):
         text = (ROOT / "shared/README.md").read_text(encoding="utf-8")

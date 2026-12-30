@@ -3,12 +3,14 @@
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import sqlite3
 from urllib.parse import quote, unquote
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from dotenv import load_dotenv
 from flask import Flask, Response, abort, request, url_for
 from werkzeug.exceptions import HTTPException
 
@@ -491,6 +493,16 @@ def _project(db):
     tasks.project_changes(db, sync=sync, replies=replies)
 
 
+def _load_settings():
+    load_dotenv(ROOT / ".env", override=False, interpolate=False)
+    zones = json.loads(os.environ.get("INSPECTION_BUILDING_ZONES") or "{}")
+    if not isinstance(zones, dict) or not all(isinstance(zone, str) for zone in zones.values()):
+        raise ValueError("INSPECTION_BUILDING_ZONES must map buildings or units to IANA zones")
+    for zone in set(zones.values()):
+        ZoneInfo(zone)
+    return zones
+
+
 def create_app(
     database=DATABASE,
     *,
@@ -505,6 +517,11 @@ def create_app(
     building_zones=None,
     auto_process_exports=True,
 ):
+    # Isolated databases (including tests) never inherit provider settings from a checkout file.
+    if database == DATABASE:
+        configured_zones = _load_settings()
+        if building_zones is None:
+            building_zones = configured_zones
     app = Flask(__name__, static_folder=None)
     database = Path(database)
     storage_root = Path(storage_root) if storage_root is not None else database.parent / "media"
@@ -1241,4 +1258,6 @@ def create_app(
 
 
 if __name__ == "__main__":
-    create_app().run(host="127.0.0.1", port=8000)
+    app = create_app()
+    app.run(host=os.environ.get("INSPECTION_HOST") or "127.0.0.1",
+            port=int(os.environ.get("INSPECTION_PORT") or "8000"), load_dotenv=False)
