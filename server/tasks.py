@@ -275,6 +275,13 @@ def _project_orders(db):
         _advance(db, "orders", cursor)
 
 
+def read_reply_ids(db):
+    """P4 reads update existing events, so an arrival cursor alone misses them."""
+    return [row[0] for row in db.execute(
+        "SELECT message_id FROM reply_events WHERE read_at IS NOT NULL ORDER BY cursor"
+    )]
+
+
 def project_changes(db, *, sync, replies):
     """Drain before P6 pulls, including after a crash between finish and projection.
 

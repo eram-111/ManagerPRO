@@ -133,6 +133,13 @@ class Tasks(unittest.TestCase):
         self.project()
         self.assertEqual([e["task"]["taskId"] for e in tasks.list_open(self.db)], ["move"])
 
+    def test_remote_read_after_arrival_cursor(self):
+        self.db.execute("CREATE TABLE reply_events(cursor INTEGER PRIMARY KEY, message_id, read_at)")
+        self.db.execute("INSERT INTO reply_events VALUES(1, 'first', NULL), (2, 'second', NULL)")
+        self.assertEqual(tasks.read_reply_ids(self.db), [])
+        self.db.execute("UPDATE reply_events SET read_at='2027-01-01T00:00:00Z' WHERE cursor=1")
+        self.assertEqual(tasks.read_reply_ids(self.db), ['first'])
+
     def test_reply_cursor_replay_and_retry(self):
         def page(db, after_cursor):
             if after_cursor == 2:
