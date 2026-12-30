@@ -183,7 +183,7 @@ class OrderError(ValueError):
 def _valid_id(value: Any) -> bool:
     return (
         isinstance(value, str)
-        and bool(value)
+        and 0 < len(value) <= 128
         and value not in (".", "..")
         and "/" not in value
         and "\\" not in value
@@ -251,8 +251,8 @@ def _write_transaction(db: sqlite3.Connection):
         raise RuntimeError("Run finish_inspection on an idle SQLite connection")
     prior_fk = _row_val(db.execute("PRAGMA foreign_keys").fetchone(), 0)
     db.execute("PRAGMA foreign_keys = ON")
-    db.execute("BEGIN IMMEDIATE")
     try:
+        db.execute("BEGIN IMMEDIATE")
         yield
         db.execute("COMMIT")
     except BaseException:
@@ -561,9 +561,12 @@ def finish_inspection(
         "dueDate": normalized["dueDate"],
         "taskId": normalized["taskId"],
     }
-    request_hash = sha256(
-        json.dumps(canonical_request, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    ).digest()
+
+    def request_digest(completed_on: str) -> bytes:
+        data = {**canonical_request, "completionDate": completed_on}
+        return sha256(json.dumps(data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).digest()
+
+    request_hash = request_digest(normalized["completionDate"])
 
     checker = require_ready_fn if require_ready_fn is not None else _default_require_ready
     now_iso = _utc_iso(now_instant)
@@ -583,6 +586,10 @@ def finish_inspection(
             stored_inspection = _row_val(op_row, 0)
             stored_hash = _row_val(op_row, 1)
             stored_receipt = _row_val(op_row, 2)
+            # A lost acknowledgement can be retried after midnight. Only a
+            # caller-supplied date is part of the original request.
+            if completion_date is None and payload.get("completionDate") is None:
+                request_hash = request_digest(json.loads(stored_receipt)["completionDate"])
             if stored_inspection != inspection_id or stored_hash != request_hash:
                 raise OrderError("Operation ID already used for a different request", 409, field="operationId")
             return json.loads(stored_receipt)
@@ -634,6 +641,9 @@ def finish_inspection(
 
         completion_event_id = f"cmp:{inspection_id}"
         work_order_id = f"wo:{inspection_id}" if ordered_selected else None
+        if work_order_id and len(work_order_id) > 128:
+            # Keep the generated ID usable by P3 without truncating the inspection key.
+            work_order_id = "wo-long:" + sha256(inspection_id.encode()).hexdigest()
         completion_job_key = f"completion:{completion_event_id}"
         monthly_job_key = f"monthly:{reporting_month}"
 
@@ -680,8 +690,8 @@ def finish_inspection(
                     has_unsafe = True
                 action = normalized["itemActions"][item_id]
                 source = "suggestion" if item_id in suggested_set else "manual"
-                room = (base_item.get("room") or "").strip()
-                name = (base_item.get("name") or "").strip()
+                room = (base_item.get("room") or "").strip() or "Other"
+                name = (base_item.get("name") or "").strip() or f"Item {item_id}"
                 note = obs.get("note") or ""
                 media_ids = list(obs.get("mediaIds") or [])
                 final_label = obs.get("finalLabel")
@@ -764,7 +774,14 @@ def finish_inspection(
             }
 
         # 6. Update durable apartment workflow projection (never mutates demo table).
-        next_stage = INITIAL_ORDER_STATUS if work_order_id is not None else "Inspection complete"
+        # The receipt describes THIS inspection. The apartment also reflects
+        # earlier work, with unsafe and then earliest due repairs first.
+        active = db.execute("""
+            SELECT work_order_id, status FROM work_orders
+            WHERE unit_id = ? AND status <> 'Completed'
+            ORDER BY priority = 'Urgent' DESC, due_date IS NULL, due_date, rowid DESC LIMIT 1
+        """, (unit_id,)).fetchone()
+        open_order_id, next_stage = active if active else (None, "Inspection complete")
         db.execute(
             """
             INSERT INTO apartment_workflow_state (
@@ -779,7 +796,7 @@ def finish_inspection(
                 stage = excluded.stage,
                 updated_at = excluded.updated_at
             """,
-            (unit_id, inspection_id, kind, now_iso, work_order_id, next_stage, now_iso),
+            (unit_id, inspection_id, kind, now_iso, open_order_id, next_stage, now_iso),
         )
 
         # 7. Enqueue D6 export jobs: one unique completion workbook + one monthly roll-up.
@@ -860,7 +877,7 @@ def finish_inspection(
                 "unitId": unit_id,
                 "stage": next_stage,
                 "lastCompletedInspectionId": inspection_id,
-                "openWorkOrderId": work_order_id,
+                "openWorkOrderId": open_order_id,
             },
             created_at=now_iso,
         )

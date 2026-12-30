@@ -493,3 +493,20 @@ test('standalone fallback mode and external soft-delete close active details cle
   tree = render({ contractors: controlled, onDelete: noop });
   assert.equal(collectNodes(tree).find(n => n.type === 'Modal')!.props.visible, false);
 });
+
+test('active-only refresh hides removed contacts and phone-only picker allows an editable recipient', () => {
+  resetHooks();
+  const item = { ...snapshot.contractors[0], email: '' };
+  let chosen: string | undefined;
+  const props = { mode: 'picker', contractors: [item], onDelete: () => {},
+    onEmail: (row: typeof item) => { chosen = row.contractorId; } };
+  assert.equal(filterContractors([item], '4165550100').length, 1);
+  findByLabel(render(props), 'North Plumbing, Plumbing').props.onPress();
+  const email = findByLabel(render(props), 'Email North Plumbing');
+  assert.equal(email.props.disabled, false);
+  email.props.onPress();
+  assert.equal(chosen, item.contractorId);
+  findByLabel(render(props), 'North Plumbing, Plumbing').props.onPress();
+  const tree = render({ ...props, contractors: [] });
+  assert.equal(collectNodes(tree).find(n => n.type === 'Modal')!.props.visible, false);
+});

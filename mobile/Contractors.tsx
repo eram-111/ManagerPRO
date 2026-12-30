@@ -1,3 +1,4 @@
+import { waitForResponse } from './requestTimeout';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -207,7 +208,8 @@ export function filterContractors(contractors: Contractor[], query: string): Con
     .filter(item => item.active !== false)
     .filter(item => {
       if (!words.length) return true;
-      const haystack = `${item.name} ${item.trade} ${item.phone} ${item.email}`.toLowerCase();
+      const digits = item.phone.replace(/[^0-9]/g, '');
+      const haystack = `${item.name} ${item.trade} ${item.phone} ${item.email} ${digits}`.toLowerCase();
       return words.every(word => haystack.includes(word));
     })
     .slice()
@@ -281,8 +283,8 @@ export default function Contractors({
   const sourceList = isControlledMutations ? contractors : (localRecords ?? contractors);
   const query = controlledQuery ?? internalQuery;
   const setQuery = (next: string) => {
-    if (onQueryChange) onQueryChange(next);
-    else setInternalQuery(next);
+    if (controlledQuery === undefined) setInternalQuery(next);
+    onQueryChange?.(next);
   };
 
   const visible = useMemo(() => filterContractors(sourceList, query), [sourceList, query]);
@@ -359,7 +361,7 @@ export default function Contractors({
       let saved: Contractor;
       if (editing) {
         if (onUpdate) {
-          saved = await onUpdate(editing, normalized, operationId);
+          saved = await waitForResponse(onUpdate(editing, normalized, operationId));
         } else if (!isControlledMutations) {
           saved = { ...editing, ...normalized, revision: (editing.revision ?? 1) + 1 };
           setLocalRecords(current =>
@@ -373,7 +375,7 @@ export default function Contractors({
         setStatusNotice(`Updated ${saved.name}.`);
       } else {
         if (onCreate) {
-          saved = await onCreate(normalized, operationId);
+          saved = await waitForResponse(onCreate(normalized, operationId));
         } else if (!isControlledMutations) {
           saved = {
             contractorId: makeContractorId(),
@@ -440,7 +442,7 @@ export default function Contractors({
     setDeleteError('');
     try {
       if (onDelete) {
-        await onDelete(target, operationId);
+        await waitForResponse(onDelete(target, operationId));
       } else if (!isControlledMutations) {
         setLocalRecords(current =>
           (current ?? contractors).filter(item => item.contractorId !== target.contractorId),
@@ -475,7 +477,7 @@ export default function Contractors({
     dialingLockRef.current = true;
     setDialing(true);
     try {
-      const opened = onDial ? await onDial(item, telUri) : await openSystemDialer(telUri);
+      const opened = await waitForResponse(onDial ? onDial(item, telUri) : openSystemDialer(telUri));
       if (!opened) {
         setActionError('No phone dialer is available on this device.');
         return;
@@ -496,7 +498,7 @@ export default function Contractors({
   const handleEmail = (item: Contractor) => {
     setActionError('');
     const email = item.email.trim();
-    if (!email) {
+    if (!email && !onEmail) {
       setActionError('No email address is saved for this contractor.');
       return;
     }
@@ -515,15 +517,11 @@ export default function Contractors({
   const matchedSelected = selected
     ? sourceList.find(c => c.contractorId === selected.contractorId)
     : undefined;
-  const activeSelected = selected
-    ? matchedSelected
-      ? matchedSelected.active === false
-        ? null
-        : matchedSelected
-      : selected
-    : null;
+  // The active-only directory can omit a deleted record entirely.
+  const activeSelected = matchedSelected?.active === false ? null : matchedSelected ?? null;
   const selectedPhone = activeSelected ? activeSelected.phone.trim() : '';
   const selectedEmail = activeSelected ? activeSelected.email.trim() : '';
+  const canEmail = !dialing && Boolean(selectedEmail || onEmail);
   const selectedTelUri = activeSelected ? buildTelUri(activeSelected.phone) : null;
   const closeSelected = () => {
     setSelected(null);
@@ -738,16 +736,17 @@ export default function Contractors({
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Email ${activeSelected.name}`}
-                    accessibilityState={{ disabled: !selectedEmail }}
-                    disabled={!selectedEmail}
+                    accessibilityState={{ disabled: !canEmail }}
+                    disabled={!canEmail}
                     onPress={() => handleEmail(activeSelected)}
-                    style={[styles.secondaryButton, !selectedEmail && styles.buttonDisabled]}
+                    style={[styles.secondaryButton, !canEmail && styles.buttonDisabled]}
                   >
                     <Feather name="mail" size={18} color={teal} />
                     <Text style={styles.secondaryButtonText}>Email</Text>
                   </Pressable>
                 </View>
                 <Text style={ui.caption}>
+                  {!selectedEmail && onEmail ? 'Enter the recipient address in the email draft. ' : ''}
                   Call opens the phone dialer with the number only. It does not record contact.
                 </Text>
 
@@ -1026,11 +1025,13 @@ const styles = StyleSheet.create({
     backgroundColor: teal,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#142f30',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    elevation: 4,
+    ...(Platform.OS === 'web' ? { boxShadow: '0 3px 6px rgba(20,47,48,0.2)' } : {
+      shadowColor: '#142f30',
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.2,
+      shadowRadius: 6,
+      elevation: 4,
+    }),
   },
   fabPressed: { backgroundColor: '#005143' },
   keyboardWrap: { flex: 1 },

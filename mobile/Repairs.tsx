@@ -1,3 +1,4 @@
+import { waitForResponse } from './requestTimeout';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator, BackHandler, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
@@ -12,7 +13,7 @@ import {
   RepairSelectionState, RepairSuggestion, applyRepairSuggestions, buildFinishPayload,
   candidatesFromComparisonRows, candidatesFromReviewDraft, createRepairSelection,
   finishFingerprint, groupRepairsByRoom, partitionSuggestions, pruneRepairSelection,
-  readItemAction, requestFinishInspection, resolveFinishOperation, setRepairItemAction,
+  isOpaqueId, isValidRating, readItemAction, requestFinishInspection, resolveFinishOperation, setRepairItemAction,
   toggleRepairItem, toggleRepairRoom,
 } from './repairsModel';
 
@@ -161,8 +162,9 @@ export default function Repairs({
   const submittingLockRef = useRef(false);
   const mountedRef = useRef(true);
   const pendingOpRef = useRef<PendingFinishOp | null>(null);
-  const activeInspectionRef = useRef(effectiveInspectionId);
-  activeInspectionRef.current = effectiveInspectionId;
+  const visit = useMemo(() => ({}), [effectiveInspectionId, unit.unitId]);
+  const activeInspectionRef = useRef(visit);
+  activeInspectionRef.current = visit;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -170,10 +172,10 @@ export default function Repairs({
   }, []);
 
   // Reset transient state when switching to a different inspection.
-  const prevInspectionRef = useRef(effectiveInspectionId);
+  const prevInspectionRef = useRef(visit);
   useEffect(() => {
-    if (prevInspectionRef.current === effectiveInspectionId) return;
-    prevInspectionRef.current = effectiveInspectionId;
+    if (prevInspectionRef.current === visit) return;
+    prevInspectionRef.current = visit;
     pendingOpRef.current = null;
     submittingLockRef.current = false;
     setSubmitting(false);
@@ -186,7 +188,7 @@ export default function Repairs({
       suggestionItemIds: initialSuggestionItemIds,
       manualDirty: initialManualDirty,
     }));
-  }, [effectiveInspectionId]);
+  }, [visit]);
 
   // Reconcile selection if checklist items shrink or update.
   useEffect(() => {
@@ -238,7 +240,10 @@ export default function Repairs({
     [selection.selectedItemIds, candidateById],
   );
 
-  const canFinish = !submitting && candidates.length > 0 && !!effectiveInspectionId && effectiveRevision >= 1;
+  const complete = candidates.length > 0 && candidateById.size === candidates.length &&
+    candidates.every(item => isOpaqueId(item.itemId) && isValidRating(item.afterRating));
+  const canFinish = !submitting && complete && isOpaqueId(effectiveInspectionId) &&
+    Number.isSafeInteger(effectiveRevision) && effectiveRevision >= 1;
 
   function commitSelection(next: RepairSelectionState) {
     setSelection(next);
@@ -313,18 +318,24 @@ export default function Repairs({
         throw new Error('Inspection finish endpoint is not connected yet.');
       }
 
-      const result = await finisher(request);
-      if (!mountedRef.current || activeInspectionRef.current !== targetInspection) return;
-      pendingOpRef.current = null;
+      const result = await waitForResponse(finisher(request));
+      if (!mountedRef.current || activeInspectionRef.current !== visit) return;
+      if (result.inspectionId !== targetInspection ||
+          (result.unitId !== undefined && result.unitId !== unit.unitId) ||
+          (result.revision !== undefined && result.revision !== request.revision) ||
+          (request.selectedItemIds.length ? !isOpaqueId(result.workOrderId) : result.workOrderId !== null)) {
+        throw new Error('Unexpected completion receipt. Retry to verify the saved inspection.');
+      }
       onComplete(result);
+      pendingOpRef.current = null;
     } catch (err) {
-      if (!mountedRef.current || activeInspectionRef.current !== targetInspection) return;
+      if (!mountedRef.current || activeInspectionRef.current !== visit) return;
       const message = err instanceof FinishRequestError || err instanceof Error
         ? err.message
         : 'Could not complete inspection. Check your connection and retry.';
       setErrorBanner(message);
     } finally {
-      if (mountedRef.current && activeInspectionRef.current === targetInspection) {
+      if (mountedRef.current && activeInspectionRef.current === visit) {
         submittingLockRef.current = false;
         setSubmitting(false);
       }
@@ -377,8 +388,11 @@ export default function Repairs({
       </View>
 
       <Text style={ui.caption}>
-        {unit.building} · Unit {unit.unit} · Move-out {unit.moveOutDate ?? 'Unscheduled'}
+        {unit.building} · Unit {unit.unit} · {draft?.kind === 'move_in'
+          ? `Move-in ${unit.moveInDate ?? 'Unscheduled'}`
+          : `Move-out ${unit.moveOutDate ?? 'Unscheduled'}`}
       </Text>
+      {!!candidates.length && !complete && <Text accessibilityRole="alert">Return to Review and check all items and ratings before finishing.</Text>}
       <Text style={ui.kicker}>STEP 3 OF 4 · CHOOSE REPAIRS</Text>
       <Text accessibilityRole="header" style={ui.title}>Choose repairs</Text>
       <View style={ui.between}>

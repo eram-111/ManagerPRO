@@ -28,6 +28,8 @@ class ContractorTests(unittest.TestCase):
 
         all_items = contractors.list_contractors(self.db)
         self.assertEqual(len(all_items), 24)
+        matches = contractors.list_contractors(self.db, "north 4165550100")
+        self.assertEqual([item["contractorId"] for item in matches], ["C01"])
         self.assertEqual(
             {item["contractorId"] for item in all_items},
             {item["contractorId"] for item in self.seeded["contractors"]},

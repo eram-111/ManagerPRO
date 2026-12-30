@@ -396,7 +396,8 @@ def list_contractors(db: sqlite3.Connection, query="", include_deleted=False, tr
         if trade_filter and item["trade"].casefold() != trade_filter:
             continue
         if words:
-            haystack = " ".join((item["name"], item["trade"], item["phone"], item["email"])).casefold()
+            digits = re.sub("[^0-9]", "", item["phone"])
+            haystack = " ".join((item["name"], item["trade"], item["phone"], item["email"], digits)).casefold()
             if not all(word in haystack for word in words):
                 continue
         items.append(item)

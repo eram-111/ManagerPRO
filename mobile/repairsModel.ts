@@ -177,9 +177,9 @@ const URI_PREFIXES = [
   'file:', 'http:', 'https:', 'content:', 'data:', 'blob:', 'javascript:', 'mailto:', 'tel:',
 ];
 
-// Exact opaque-ID parity with B1, B2, B3, B4, M3, and server/orders.py.
+// Follow the mail and directory limit so a completed order can be contacted.
 export function isOpaqueId(value: unknown): value is string {
-  if (typeof value !== 'string' || !value || value === '.' || value === '..') return false;
+  if (typeof value !== 'string' || !value || Array.from(value).length > 128 || value === '.' || value === '..') return false;
   if (value.includes('/') || value.includes('\\')) return false;
   const lower = value.toLowerCase();
   if (URI_PREFIXES.some(prefix => lower.startsWith(prefix))) return false;
@@ -310,7 +310,7 @@ export function createRepairSelection(
     if (known.has(id)) selectedSet.add(id);
   }
   const selectedItemIds = candidates.map(c => c.itemId).filter(id => selectedSet.has(id));
-  const itemActions: Record<string, RepairAction> = {};
+  const itemActions: Record<string, RepairAction> = Object.create(null);
   for (const id of selectedItemIds) {
     itemActions[id] = initial?.itemActions ? readItemAction(initial.itemActions, id) : 'repair';
   }
@@ -319,7 +319,7 @@ export function createRepairSelection(
     selectedItemIds,
     itemActions,
     suggestionItemIds: [...new Set(suggestionItemIds)],
-    manualDirty: initial?.manualDirty ?? false,
+    manualDirty: initial?.manualDirty ?? selectedItemIds.some(id => !suggestionItemIds.includes(id)),
   };
 }
 
@@ -330,7 +330,7 @@ export function pruneRepairSelection(
   const known = new Set(candidates.map(c => c.itemId));
   const selectedSet = new Set(state.selectedItemIds.filter(id => known.has(id)));
   const selectedItemIds = candidates.map(c => c.itemId).filter(id => selectedSet.has(id));
-  const itemActions: Record<string, RepairAction> = {};
+  const itemActions: Record<string, RepairAction> = Object.create(null);
   for (const id of selectedItemIds) {
     itemActions[id] = readItemAction(state.itemActions, id);
   }
@@ -386,7 +386,7 @@ export function toggleRepairItem(
 ): RepairSelectionState {
   if (!candidates.some(c => c.itemId === itemId)) return state;
   const selected = new Set(state.selectedItemIds);
-  const itemActions: Record<string, RepairAction> = { ...state.itemActions };
+  const itemActions: Record<string, RepairAction> = Object.assign(Object.create(null), state.itemActions);
   let suggestionItemIds = state.suggestionItemIds;
 
   if (selected.has(itemId)) {
@@ -417,7 +417,7 @@ export function toggleRepairRoom(
 
   const selected = new Set(state.selectedItemIds);
   const allChecked = roomItems.every(item => selected.has(item.itemId));
-  const itemActions: Record<string, RepairAction> = { ...state.itemActions };
+  const itemActions: Record<string, RepairAction> = Object.assign(Object.create(null), state.itemActions);
   let suggestionSet = new Set(state.suggestionItemIds);
 
   if (allChecked) {
@@ -595,7 +595,7 @@ export function applyRepairSuggestions(
 
   const byId = new Map(validSuggestions.map(s => [s.itemId, s]));
   const selectedItemIds = candidates.map(c => c.itemId).filter(id => byId.has(id));
-  const itemActions: Record<string, RepairAction> = {};
+  const itemActions: Record<string, RepairAction> = Object.create(null);
   for (const id of selectedItemIds) {
     itemActions[id] = byId.get(id)!.action;
   }
@@ -657,7 +657,7 @@ export function buildFinishPayload(
     throw new Error('Expected a positive integer inspection revision.');
   }
   const selectedSet = new Set(selection.selectedItemIds);
-  const itemActions: Record<string, RepairAction> = {};
+  const itemActions: Record<string, RepairAction> = Object.create(null);
   for (const id of selection.selectedItemIds) {
     if (!isOpaqueId(id)) throw new Error('Invalid selected item ID.');
     itemActions[id] = readItemAction(selection.itemActions, id);
@@ -667,7 +667,7 @@ export function buildFinishPayload(
     operationId,
     revision,
     selectedItemIds: [...selection.selectedItemIds],
-    itemActions,
+    itemActions: { ...itemActions },
     suggestionItemIds: [...new Set(suggestionItemIds)],
   };
   if (options?.completionDate) {

@@ -319,3 +319,13 @@ test('Opaque IDs and ISO dates validate edge cases accurately', () => {
   assert.equal(isValidIsoDate('2026-12-31'), true);
   assert.equal(isValidIsoDate('2026-13-01'), false);
 });
+
+test('restored manual repairs require confirmation and opaque IDs keep their chosen action', () => {
+  const item = { ...candidatesFromReviewDraft(sampleDraft)[0], itemId: '__proto__' };
+  const restored = createRepairSelection([item], { selectedItemIds: [item.itemId] });
+  assert.equal(restored.manualDirty, true);
+  const edited = setRepairItemAction(restored, item.itemId, 'replace');
+  const payload = buildFinishPayload(4, edited, 'save');
+  assert.equal(JSON.parse(JSON.stringify(payload)).itemActions[item.itemId], 'replace');
+  assert.equal(isOpaqueId('a'.repeat(129)), false);
+});
