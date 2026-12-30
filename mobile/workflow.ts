@@ -21,6 +21,24 @@ export type Device = {
   binaryStore: BinaryFileStore;
 };
 
+export function reminderSettings(rawZones?: string, time?: string) {
+  const zones: Record<string, string> = {};
+  try {
+    const value: unknown = JSON.parse(rawZones || '{}');
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      for (const [key, zone] of Object.entries(value)) {
+        if (!key || typeof zone !== 'string' || !zone) continue;
+        try {
+          new Intl.DateTimeFormat('en', { timeZone: zone });
+          zones[key] = zone;
+        } catch { /* Leave this building on the device clock. */ }
+      }
+    }
+  } catch { /* A malformed optional setting must not block local drafts. */ }
+  const hour = time && /^([01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : undefined;
+  return { zones, hour };
+}
+
 export function workClock(now: Date, zones: Record<string, string>, time?: string): WorkClock {
   const local = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   return {

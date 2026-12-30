@@ -283,3 +283,32 @@ test('Expo adapter schedules private links once and cancels even if permission i
   await reconcileReminders(alerts, [], clock.now);
   assert.equal(pending.size, 0);
 });
+
+test('reconnect and evidence prefetch do not restart the history and read receipt requests', async () => {
+  let listener!: (status: { syncing: boolean }) => void;
+  let online = false;
+  let history = 0;
+  let receipts = 0;
+  const session = createWorkSession({
+    repo: {
+      getPortfolio: async () => portfolio(unit('1', task('Move-in', today))),
+      listReplies: async () => [], listWorkOrders: async () => [],
+      async markReplyRead() {}, async saveTaskEdit() {}, async deleteTask() {},
+    },
+    engine: { isOnline: () => online, subscribe: callback => { listener = callback; return () => {}; } },
+    clock: () => clock, storage: { getItem: () => null, setItem() {} },
+    history: async () => { history++; return []; },
+    readReplyIds: async () => { receipts++; return []; },
+    async acknowledge() {}, publish() {}, onError: error => { throw error; },
+  });
+  const stop = session.start();
+  try {
+    online = true;
+    for (const syncing of [false, true, true, false, false, false]) listener({ syncing });
+    await session.refresh(false);
+    assert.equal(history, 1);
+    assert.equal(receipts, 1);
+  } finally {
+    stop();
+  }
+});

@@ -429,10 +429,14 @@ export function createWorkSession(options: WorkOptions) {
   return {
     refresh,
     start() {
+      // Network transitions and evidence prefetch also publish idle status.
+      // Pull receipts and history once, after the sync changes have landed.
+      let syncing = false;
       const unsubscribe = engine.subscribe(status => {
-        if (!status.syncing) void refresh();
+        if (syncing && !status.syncing) void refresh();
+        syncing = status.syncing;
       });
-      void refresh();
+      void refresh(engine.isOnline());
       // Advance local dates and show newly due in-app events while the app stays open.
       const timer = setInterval(() => { void refresh(false); }, 60_000);
       return () => { clearInterval(timer); unsubscribe(); };

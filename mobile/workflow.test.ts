@@ -5,7 +5,7 @@ import { editItem, skipAI, startDraft } from './drafts';
 import {
   MemoryBinaryStore, MemoryStateStore, createLocalRepository, deriveBaselineId, deriveTenancyId,
 } from './storage';
-import { Device, Phone, finishVisit, initialize, loadUnit, migrateDrafts, openVisit, persistVisit, syncEvidenceStatus, workClock } from './workflow';
+import { Device, Phone, finishVisit, initialize, loadUnit, migrateDrafts, openVisit, persistVisit, reminderSettings, syncEvidenceStatus, workClock } from './workflow';
 
 process.env.EXPO_PUBLIC_API_URL = 'http://127.0.0.1:8000';
 const unit = bundled.units.find(u => u.unitId === 'maple-210')!;
@@ -187,4 +187,11 @@ test('syncEvidenceStatus reflects background-verified media without replacing un
   assert.notEqual(refreshed, withLocal);
   assert.equal(refreshed.photos![0].upload, 'verified');
   assert.equal(await syncEvidenceStatus(app.repo, refreshed), refreshed);
+});
+
+test('invalid optional alert configuration leaves the manual workflow available', () => {
+  assert.deepEqual(reminderSettings('malformed', '25:30'), { zones: {}, hour: undefined });
+  assert.deepEqual(reminderSettings('{"A":"UTC","B":"not-a-zone"}', '08:30'), {
+    zones: { A: 'UTC' }, hour: '08:30',
+  });
 });

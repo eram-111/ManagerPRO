@@ -9,7 +9,7 @@ import { apiOrigin, shortDate, Task, Unit } from './data';
 import { alerts, deviceStores, enableAlerts, listenAlerts, listenNetwork, readUri, settings } from './native';
 import { emailApi, excelDownloads, workApi } from './api';
 import {
-  initialize, loadUnit, openVisit, Phone, VisitState, workClock, reportKey, selectionKey, stageKey,
+  initialize, loadUnit, openVisit, Phone, VisitState, reminderSettings, workClock, reportKey, selectionKey, stageKey,
 } from './workflow';
 import { LABEL_TITLES } from './review';
 import { createWorkSession, WorkSnapshot, WorkUnit } from './work';
@@ -51,8 +51,9 @@ export function usePhone(navigate: Navigate) {
       let status = await engine.getStatus();
       let snapshot: WorkSnapshot | undefined;
       let error = false;
-      const zones: Record<string, string> = JSON.parse(process.env.EXPO_PUBLIC_BUILDING_ZONES || '{}');
-      const hour = process.env.EXPO_PUBLIC_REMINDER_TIME;
+      const { zones, hour } = reminderSettings(
+        process.env.EXPO_PUBLIC_BUILDING_ZONES, process.env.EXPO_PUBLIC_REMINDER_TIME,
+      );
       const alertSetup = !!hour && (await repo.listUnits()).every(u => zones[u.unitId] || zones[u.building]);
       function publish() {
         if (!active || !snapshot) return;
