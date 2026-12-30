@@ -148,6 +148,8 @@ class SubmissionTests(unittest.TestCase):
         links = set(re.findall(r"\]\(([^)]+)\)", note))
         self.assertTrue({"report.html", "report.pdf", "cases.md"} <= links)
         for target in links:
+            if target.startswith(("http://", "https://")):
+                continue
             self.assertTrue((HERE / target).is_file(), target)
         pdf = (HERE / "report.pdf").read_bytes()
         self.assertTrue(pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF"))
