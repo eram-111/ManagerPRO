@@ -4,6 +4,7 @@ from base64 import b64encode
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -68,6 +69,29 @@ class ApiTests(unittest.TestCase):
 
     def save(self, observations, revision=0, **changes):
         return self.api.put(self.route, json=draft(self.unit, observations, revision, **changes))
+
+    def test_shared_contract_examples(self):
+        text = (ROOT / "shared/README.md").read_text(encoding="utf-8")
+        examples = re.findall(r"```json\n(.*?)\n```", text, re.DOTALL)
+        identity, body, row, request, response, metadata, export = map(json.loads, examples)
+        unit = self.check(self.api.get("/v1/units/" + identity["unitId"]))
+        self.assertEqual(identity, {field: unit[field] for field in identity})
+        route = "/v1/inspections/" + quote(identity["inspectionId"], safe="")
+        saved = self.check(self.api.put(route, json=body))
+        self.assertEqual(saved, self.check(self.api.get(route)))
+        self.assertEqual(row, self.check(self.api.get(route + "/comparison"))["rows"][1])
+        provider = Mock(model="test", side_effect=model_response)
+        with patch("server.suggestions.ChatModel", return_value=provider):
+            self.assertEqual(response, self.check(self.api.post(route + "/suggestions", json=request)))
+        receipt = self.check(self.upload("demo-wav", fake_wav(), metadata, "audio/wav"))
+        self.assertEqual(receipt["sha256"], metadata["checksum"])
+        edits = [rated(key) for key in saved["unresolvedItemIds"]]
+        edits.append({"itemId": "2", "finalLabel": "damage", "mediaIds": [receipt["mediaId"]]})
+        self.check(self.api.put(route, json=draft(unit, edits, saved["revision"])))
+        result = self.check(self.api.post(route + "/reports", json=export), 201)
+        self.assertEqual(result["metadata"]["revision"], export["revision"])
+        self.assertEqual(result["metadata"]["observationDate"], export["observationDate"])
+        self.assertEqual(self.api.get(result["downloadPath"]).status_code, 200)
 
     def test_partial_save_lost_acknowledgement_history_and_reseed(self):
         pending = {"itemId": "1", "state": "not_inspected", "rating": None,
