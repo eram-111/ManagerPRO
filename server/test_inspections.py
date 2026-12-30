@@ -149,6 +149,8 @@ class InspectionTests(unittest.TestCase):
             "data:abc", "BLOB:123", "JavaScript:example", ".", "..", "folder/photo",
             "folder\\photo", "file://img", "http://img", "https://img", "content://img",
             "a b", "a\tb", "a\nb", "a\u00a0b", "a\x00b", "a\x1fb", "a\x7fb",
+            "FiLe:img", "http:x", "https:x", "content:x", "tel:123", "mailto:x",
+            "a\u200bb", "a\u202eb",
         ]
         item = self.source["items"][0]
         cases = [["ok", value] for value in invalid]
@@ -164,6 +166,16 @@ class InspectionTests(unittest.TestCase):
         saved = self.save(observations=[rated("7", mediaIds=["photo-1", "voice_2"])])
         self.assertEqual(saved["checklist"][0]["mediaIds"], ["old.1"])
         self.assertEqual(saved["observations"][0]["mediaIds"], ["photo-1", "voice_2"])
+
+    def test_draft_ids_are_opaque_and_keep_mobile_composite_ids(self):
+        for key in ("a\nb", "a b", "..", "a/b", "a\u200bb", "a\u202eb", "file:x"):
+            with self.subTest(key=key):
+                self.assert_invalid_save(operationId=key)
+                self.source["items"][0]["itemId"] = key
+                self.assert_invalid_save(observations=[rated(key)])
+        self.source["items"][0]["itemId"] = "7"
+        mobile_id = "move_out:unit-demo:2026-01-02:task-3"
+        self.assertEqual(self.save(inspectionId=mobile_id)["inspectionId"], mobile_id)
 
     def test_checklist_metadata_validated_before_freezing(self):
         item = self.source["items"][0]

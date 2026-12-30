@@ -6,11 +6,13 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
+from unicodedata import category
 
 
 SCHEMA = Path(__file__).with_name("schema.sql")
 LABELS = ("normal_wear", "damage", "maintenance")
 IDENTITY = ("unitId", "tenancyId", "kind", "baselineId")
+URI_PREFIXES = ("file:", "http:", "https:", "content:", "data:", "blob:", "javascript:", "mailto:", "tel:")
 REQUEST_FIELDS = {*IDENTITY, "operationId", "inspectionId", "revision", "step", "observations"}
 FIELDS = {"itemId", "state", "rating", "note", "mediaIds", "finalLabel", "observationDate"}
 
@@ -48,7 +50,9 @@ def _write_transaction(db):
 
 
 def _valid_id(value):
-    return isinstance(value, str) and bool(value.strip()) and value == value.strip()
+    return (isinstance(value, str) and bool(value) and value not in (".", "..")
+            and "/" not in value and "\\" not in value and not value.lower().startswith(URI_PREFIXES)
+            and not any(ch.isspace() or category(ch) in ("Cc", "Cf", "Cs") for ch in value))
 
 
 def _valid_rating(value):
@@ -122,14 +126,8 @@ def _validate_media(media):
     if not isinstance(media, list):
         raise DraftError("Expected an array of media IDs")
     # Match the comparison reader for both historical and current evidence.
-    for key in media:
-        if not isinstance(key, str) or not key:
-            raise DraftError("Expected nonempty media IDs")
-        if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in key):
-            raise DraftError("Media IDs cannot contain whitespace or control characters")
-        if (key in (".", "..") or "/" in key or "\\" in key
-                or key.lower().startswith(("data:", "blob:", "javascript:"))):
-            raise DraftError("Expected media IDs instead of paths or URLs")
+    if not all(_valid_id(key) for key in media):
+        raise DraftError("Expected opaque media IDs without paths, URLs or whitespace")
     if len(set(media)) != len(media):
         raise DraftError("Duplicate media ID")
 
