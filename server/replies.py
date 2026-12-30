@@ -15,6 +15,7 @@ import json
 import re
 import sqlite3
 import time
+from unicodedata import category
 from uuid import uuid4
 
 
@@ -82,6 +83,20 @@ def _text(value, limit=512, *, multiline=False, blank=False):
     return value if multiline else value.strip()
 
 
+# P3 mail IDs flow into P6's order bridge. A URI-like operation ID would
+# otherwise commit locally and block every later order in the sync cursor.
+_URI_PREFIXES = ("file:", "http:", "https:", "content:", "data:", "blob:",
+                 "javascript:", "mailto:", "tel:")
+
+
+def _opaque_id(value):
+    if (not isinstance(value, str) or not 0 < len(value) <= 128 or value in (".", "..")
+            or "/" in value or "\\" in value or value.lower().startswith(_URI_PREFIXES)
+            or any(ch.isspace() or category(ch) in ("Cc", "Cf", "Cs") for ch in value)):
+        raise ReplyError("Invalid identifier")
+    return value
+
+
 def _normalize(event):
     if not isinstance(event, Mapping):
         raise ReplyError("Unverified event", 403)
@@ -115,8 +130,6 @@ def receive_reply(db, raw: bytes, headers: Mapping, *, verify: Callable):
             if prior[0] != fingerprint:
                 raise ReplyError("Provider message ID reused", 409)
             return _receipt(db, prior[1])
-        if db.execute("SELECT 1 FROM mail_messages WHERE provider_message_id = ?", (provider_id,)).fetchone():
-            raise ReplyError("Provider message ID already recorded", 409)
         now = _now()
         db.execute("INSERT INTO reply_receipts VALUES (?, ?, ?, ?, NULL)",
                    (provider_id, fingerprint, now, encoded))
@@ -153,6 +166,10 @@ def _receipt(db, message_id):
 
 
 def _match(db, event, received):
+    # Recheck even on retry: P3 may have reconciled a send since initial receipt.
+    if db.execute("SELECT 1 FROM mail_messages WHERE provider_message_id = ?",
+                  (event["providerMessageId"],)).fetchone():
+        raise ReplyError("Provider message ID already recorded", 409)
     # Check BOTH identifiers. P3's first-match lookup alone would miss conflicts.
     provider_thread = event["providerThreadId"]
     recipient = event["recipientAddress"]
@@ -203,6 +220,8 @@ def list_inbox(db, *, after_cursor=0, limit=100):
 
 
 def mark_read(db, thread_id, reply_id):
+    _opaque_id(thread_id)
+    _opaque_id(reply_id)
     with _write(db):
         changed = db.execute("""
             UPDATE reply_events SET read_at = COALESCE(read_at, ?)
@@ -224,13 +243,15 @@ def notify_next(db, *, notify: Callable):
             return False
         db.execute("UPDATE reply_events SET lease_until = ? WHERE message_id = ?", (now + 60, row[0]))
     # On timeout or worker death the lease expires, leaving the same idempotency key.
-    notify({"replyId": row[0], "threadId": row[1]})
+    if notify({"replyId": row[0], "threadId": row[1]}) is False:
+        raise ReplyError("Notification delivery unconfirmed", 503)
     with _write(db):
         db.execute("UPDATE reply_events SET notified_at = ? WHERE message_id = ?", (_now(), row[0]))
     return True
 
 
 def _order(db, thread_id):
+    _opaque_id(thread_id)
     row = db.execute("""
         SELECT t.unit_label, t.unit_id, t.work_order_id, t.subject, t.contractor_snapshot_json,
                o.revision, o.status, o.contractor_id = t.contractor_id
@@ -290,6 +311,11 @@ _TOTAL = re.compile(r"(?:grand total|total|subtotal|lump[ -]sum|all work|estimat
                     r"|(?:both|all)(?: items| repairs)?")
 
 
+# Common reply separators. Never extract prices from quoted correspondence.
+_HISTORY = re.compile(r"(?:-+\s*(?:original|forwarded) message\s*-+|on .+ wrote:|"
+                      r"begin forwarded message:|from:\s+.+|_{5,}|--)", re.I)
+
+
 def _extract(body, lines):
     aliases = defaultdict(set)
     ordinals = {}
@@ -300,11 +326,27 @@ def _extract(body, lines):
         for sep in (" — ", " - ", " "):
             aliases[(room + sep + name).casefold()].add(item)
     ids = set(ordinals.values())
+
+    def resolve(label):
+        key = label.strip().casefold()
+        matches = aliases.get(key, set())
+        if explicit := re.fullmatch(r"item\s+#?(.+)", label.strip(), re.I):
+            item = explicit[1]
+            # P3 numbers its email lines independently of the checklist.
+            if item in ids and ordinals.get(item, item) == item and not matches - {item}:
+                return item
+        elif len(matches) == 1:
+            return next(iter(matches))
+        return None
+
     candidates = defaultdict(list)
+    disputed = set()
     separate = []
     for excerpt in body.splitlines():
         text = excerpt.strip()
-        if len(text) > 512 or not any(c in text for c in "cC"):
+        if _HISTORY.fullmatch(text):
+            break
+        if len(text) > 512 or text.startswith(">"):
             continue
         if match := _AMOUNT_FIRST.fullmatch(text):
             price, label = match.groups()
@@ -313,6 +355,12 @@ def _extract(body, lines):
         elif re.fullmatch(_PRICE, text, re.I):
             label, price = "total", text
         else:
+            # A second explicit line can retract or contradict a parseable price,
+            # even when its amount is a range or in an unsupported currency.
+            if ":" in text:
+                item = resolve(text.split(":", 1)[0])
+                if item is not None:
+                    disputed.add(item)
             continue
         digits = re.search(_NUMBER, price)[0].replace(",", "")
         dollars, _, fraction = digits.partition(".")
@@ -327,22 +375,17 @@ def _extract(body, lines):
         if tax or _TOTAL.fullmatch(key):
             separate.append(dict(value, kind="tax" if tax else "unallocated"))
             continue
-        if explicit := re.fullmatch(r"item\s+#?(.+)", label.strip(), re.I):
-            item = explicit[1]
-            # A P3 list number may point at a different checklist item.
-            if item not in ids or ordinals.get(item, item) != item:
-                continue
-        elif len(aliases[key]) == 1:
-            item = next(iter(aliases[key]))
-        else:
-            continue
-        candidates[item].append(value)
+        item = resolve(label)
+        if item is not None:
+            candidates[item].append(value)
     return {"suggestions": [dict(values[0], itemId=item) for item, values in candidates.items()
-                            if len(values) == 1], "separate": separate}
+                            if len(values) == 1 and item not in disputed], "separate": separate}
 
 
 def analyze_estimate(db, thread_id, reply_id):
     """Read-only, explicitly requested proposals from one stored inbound message."""
+    _opaque_id(thread_id)
+    _opaque_id(reply_id)
     row = db.execute("""
         SELECT body FROM mail_messages
         WHERE thread_id = ? AND message_id = ? AND direction = 'inbound'
@@ -357,9 +400,7 @@ def analyze_estimate(db, thread_id, reply_id):
 def _validate_edits(payload):
     if not isinstance(payload, dict) or set(payload) != {"operationId", "revision", "edits"}:
         raise ReplyError("Expected operationId, revision and edits")
-    op = _text(payload["operationId"], 128)
-    if op != payload["operationId"] or not re.fullmatch(r"[A-Za-z0-9_:-]+", op):
-        raise ReplyError("Invalid operation ID")
+    op = _opaque_id(payload["operationId"])
     if type(payload["revision"]) is not int or payload["revision"] < 1:
         raise ReplyError("Invalid revision")
     if not isinstance(payload["edits"], list) or not payload["edits"]:
@@ -376,12 +417,13 @@ def _validate_edits(payload):
         if amount is not None and (type(amount) is not int or not 0 <= amount <= _MAX_CENTS):
             raise ReplyError("Use nonnegative integer CAD cents or null")
         if "replyId" in edit:
-            _text(edit["replyId"])
+            _opaque_id(edit["replyId"])
     return op
 
 
 def save_estimates(db, thread_id, payload):
     """Patch reviewed lines only. replyId indicates acceptance of an exact proposal."""
+    _opaque_id(thread_id)
     op = _validate_edits(payload)
     request = json.dumps([thread_id, payload], sort_keys=True)
     with _write(db):

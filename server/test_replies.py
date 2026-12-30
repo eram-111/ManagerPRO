@@ -259,3 +259,90 @@ Total: CAD 600"""
             db.execute("UPDATE work_orders SET status='Completed'")
         with self.assertRaises(r.ReplyError):
             r.save_estimates(db, "thread", edit(good, revision=3, op="closed"))
+
+    def test_operation_id_cannot_block_order_sync(self):
+        line = {"itemId": "9", "amountCents": 300}
+        for op in ("data:edit", "HTTP:op", "file:order", "tel:demo", "a/b", "a\u200bb", "..", [], None):
+            with self.subTest(op=op), self.assertRaises(r.ReplyError) as bad:
+                r.save_estimates(self.db, "thread", edit(line, op=op))
+            self.assertEqual(bad.exception.status, 422)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM order_changes").fetchone()[0], 0)
+        result = r.save_estimates(self.db, "thread", edit(line, op="estimate.v1:review"))
+        self.assertEqual(result["revision"], 3)
+
+    def test_recheck_after_reconciliation_does_not_duplicate_an_outbound_id(self):
+        db = self.db
+        with db:
+            db.execute("UPDATE mail_threads SET status='awaiting_delivery'")
+        self.assertEqual(receive(db), {"status": "unmatched"})
+        with db:
+            db.execute("UPDATE mail_threads SET status='sent'")
+            db.execute("""INSERT INTO mail_messages(message_id, thread_id, provider_message_id, direction)
+                          VALUES ('out', 'thread', 'original', 'outbound')""")
+        with self.assertRaises(r.ReplyError) as err:
+            r.retry_match(db, "original")
+        self.assertEqual(err.exception.status, 409)
+        self.assertEqual(len(r.list_unmatched(db)), 1)
+        self.assertEqual(r.list_inbox(db), [])
+
+    def test_declined_push_is_retryable_and_does_not_block_next_alert(self):
+        first = receive(self.db)["replyId"]
+        second = receive(self.db, providerMessageId="second")["replyId"]
+        alerts = []
+        with patch.object(r.time, "time", return_value=10):
+            with self.assertRaises(r.ReplyError) as err:
+                r.notify_next(self.db, notify=lambda _: False)
+            self.assertEqual(err.exception.status, 503)
+            r.notify_next(self.db, notify=alerts.append)
+        with patch.object(r.time, "time", return_value=71):
+            r.notify_next(self.db, notify=alerts.append)
+        self.assertEqual([a["replyId"] for a in alerts], [second, first])
+        self.assertTrue(all(event["unread"] for event in r.list_inbox(self.db)))
+
+    def test_quoted_history_cannot_supply_current_costs(self):
+        for marker in ("-----Original Message-----", "On Tuesday, Workshop wrote:",
+                       "From: shop@demo.invalid", "---------- Forwarded message ---------"):
+            body = f"Item 18: CAD 10\nTap quote withdrawn.\n{marker}\nTap: CAD 50\nTotal CAD 60"
+            mid = receive(self.db, providerMessageId=marker, body=body)["replyId"]
+            data = r.analyze_estimate(self.db, "thread", mid)
+            self.assertEqual([s["itemId"] for s in data["suggestions"]], ["18"])
+            self.assertEqual(data["separate"], [])
+            with self.assertRaises(r.ReplyError):
+                r.save_estimates(self.db, "thread", edit({"itemId": "9", "amountCents": 5000, "replyId": mid}))
+
+    def test_conflicting_lines_and_ambiguous_names_are_withheld(self):
+        with self.db:
+            self.db.execute("UPDATE work_order_lines SET name='Item 18' WHERE item_id='4'")
+        for i, correction in enumerate(("USD 50", "CAD 20-30", "withdrawn")):
+            body = f"Tap: CAD 20\nItem 9: {correction}\nItem 18: CAD 30"
+            mid = receive(self.db, providerMessageId=str(i), body=body)["replyId"]
+            self.assertEqual(r.analyze_estimate(self.db, "thread", mid)["suggestions"], [])
+
+    def test_simultaneous_edits_have_a_single_winner_and_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test.sqlite"
+            db = sqlite3.connect(path)
+            try:
+                setup(db)
+
+                def run(i):
+                    conn = sqlite3.connect(path, isolation_level=None)
+                    try:
+                        request = edit({"itemId": "18", "amountCents": i}, op=f"edit-{i}")
+                        try:
+                            return r.save_estimates(conn, "thread", request)
+                        except r.ReplyError as err:
+                            self.assertEqual(err.status, 409)
+                            return None
+                    finally:
+                        conn.close()
+
+                with ThreadPoolExecutor(6) as pool:
+                    results = list(pool.map(run, [0, 1, 2, 0, 1, 2]))
+                winners = [s for s in results if s is not None]
+                self.assertEqual(len(winners), 2)
+                self.assertEqual(winners[0], winners[1])
+                self.assertEqual(r.get_thread(db, "thread")["revision"], 3)
+                self.assertEqual(db.execute("SELECT count(*) FROM order_changes").fetchone()[0], 2)
+            finally:
+                db.close()
