@@ -155,3 +155,23 @@ class ContractorFlow(unittest.TestCase):
                 mail.start_draft(self.db, data)
             self.assertEqual(err.exception.status, 404)
         self.assertEqual(self.db.execute("SELECT count(*) FROM mail_threads").fetchone()[0], 0)
+
+    def test_lost_not_sent_acknowledgement_and_second_draft(self):
+        first = self.draft()
+        second = mail.start_draft(self.db, {
+            "operationId": "other", "workOrderId": first["workOrderId"], "createNew": True,
+            "contractorId": self.contact["contractorId"], "attachmentMediaIds": [],
+        })
+        self.transport = mail.FakeMailTransport(send_plan=["timeout_before_accept"])
+        with self.assertRaises(mail.MailError):
+            self.send(first, "original")
+        with self.assertRaises(mail.MailError) as err:
+            self.send(second, "new")
+        self.assertEqual(err.exception.status, 409)
+        for _ in range(2):
+            result = mail.reconcile_send(self.db, first["draftId"], "original", transport=self.transport)
+            self.assertEqual(result["deliveryState"], "not_sent")
+            self.assertTrue(result["canRetrySend"])
+        self.assertEqual(len(self.transport.reconcile_calls), 1)
+        self.assertEqual(self.send(first, "original")["deliveryState"], "sent")
+        self.assertEqual(len(self.transport.delivered_envelopes), 1)

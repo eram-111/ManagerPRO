@@ -3076,16 +3076,19 @@ def _mark_send_uncertain_or_failed(
     new_status: str,
     error_message: str,
     timestamp: str,
+    receipt: dict[str, Any] | None = None,
 ) -> None:
     with _write_transaction(db):
-        db.execute(
+        changed = db.execute(
             """
             UPDATE mail_send_requests
-            SET status = ?, last_error = ?, updated_at = ?
-            WHERE send_request_id = ? AND status != 'sent'
+            SET status = ?, last_error = ?, updated_at = ?, receipt_json = ?
+            WHERE send_request_id = ? AND status IN ('pending', 'uncertain')
             """,
-            (new_status, error_message, timestamp, send_request_id),
+            (new_status, error_message, timestamp, json.dumps(receipt) if receipt else None, send_request_id),
         )
+        if not changed.rowcount:
+            raise MailError("Delivery status changed. Refresh the draft.", status=409)
         db.execute(
             """
             UPDATE mail_drafts
@@ -3350,6 +3353,13 @@ def _send_draft_locked(
             raise MailError("Email draft has already been sent", status=409)
         if row[19] != expected_revision or latest_row[19] != expected_revision:
             raise MailError("Email draft revision conflict", status=409, field="revision")
+        other_draft = db.execute("""
+            SELECT 1 FROM mail_send_requests
+            WHERE thread_id = ? AND draft_id <> ? AND status IN ('pending', 'uncertain')
+            LIMIT 1
+        """, (thread_id, draft_id)).fetchone()
+        if other_draft:
+            raise MailError("Check delivery of the earlier draft in this thread before sending.", status=409)
         unresolved = db.execute("""
             SELECT send_request_id FROM mail_send_requests
             WHERE draft_id = ? AND send_request_id <> ? AND status IN ('pending', 'uncertain')
@@ -3363,7 +3373,7 @@ def _send_draft_locked(
             _load_contractor_snapshot(db, row[6], timestamp=timestamp)
         if existing_req is not None:
             db.execute("""
-                UPDATE mail_send_requests SET status = 'pending', attempts = attempts + 1, updated_at = ?
+                UPDATE mail_send_requests SET status = 'pending', receipt_json = NULL, attempts = attempts + 1, updated_at = ?
                 WHERE send_request_id = ?
             """, (timestamp, send_request_id))
         else:
@@ -3614,7 +3624,7 @@ def _reconcile_send_locked(
 ) -> dict[str, Any]:
     req_row = db.execute(
         """
-        SELECT draft_id, thread_id, status, attachments_meta_json, receipt_json
+        SELECT draft_id, thread_id, status, attachments_meta_json, receipt_json, draft_revision
         FROM mail_send_requests
         WHERE send_request_id = ?
         """,
@@ -3625,6 +3635,11 @@ def _reconcile_send_locked(
     if _row_val(req_row, 2) == "sent" and _row_val(req_row, 4):
         return json.loads(_row_val(req_row, 4))
     if req_row[2] == "failed":
+        # Replay a lost "not sent" acknowledgement only while the same
+        # draft revision is still eligible for a retry.
+        current = _fetch_draft_row(db, draft_id)
+        if req_row[4] and current and current[18] == "failed" and current[19] == req_row[5]:
+            return json.loads(req_row[4])
         raise MailError("This attempt has already failed. Refresh the draft before retrying.", status=409)
     stored_attachments_meta = json.loads(_row_val(req_row, 3) or "[]")
 
@@ -3694,6 +3709,13 @@ def _reconcile_send_locked(
             timestamp=timestamp,
         )
     if state == "not_found":
+        receipt = {
+            "deliveryState": "not_sent",
+            "reconciled": True,
+            "sendRequestId": send_request_id,
+            "draftId": draft_id,
+            "canRetrySend": True,
+        }
         _mark_send_uncertain_or_failed(
             db,
             send_request_id=send_request_id,
@@ -3703,14 +3725,9 @@ def _reconcile_send_locked(
             new_status="failed",
             error_message="Provider confirmed the timed-out email was not sent. Safe to retry.",
             timestamp=timestamp,
+            receipt=receipt,
         )
-        return {
-            "deliveryState": "not_sent",
-            "reconciled": True,
-            "sendRequestId": send_request_id,
-            "draftId": draft_id,
-            "canRetrySend": True,
-        }
+        return receipt
 
     _mark_send_uncertain_or_failed(
         db,
