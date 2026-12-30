@@ -339,6 +339,18 @@ def _extract(body, lines):
             return next(iter(matches))
         return None
 
+    def dispute(text):
+        # Handle the same separators as valid quotes, including room - name.
+        # A later range, withdrawal or foreign price makes the line ambiguous.
+        for sep in re.finditer(r"[:–—]|\s+-\s+|\s+(?=(?:CAD|USD|EUR|withdrawn|cancelled|retracted)\b)", text, re.I):
+            item = resolve(text[:sep.start()])
+            if item is not None:
+                disputed.add(item)
+        if match := re.fullmatch(r".+?\s+for\s+(.+?)\.?", text, re.I):
+            item = resolve(match[1])
+            if item is not None:
+                disputed.add(item)
+
     candidates = defaultdict(list)
     disputed = set()
     separate = []
@@ -357,17 +369,16 @@ def _extract(body, lines):
         else:
             # A second explicit line can retract or contradict a parseable price,
             # even when its amount is a range or in an unsupported currency.
-            if ":" in text:
-                item = resolve(text.split(":", 1)[0])
-                if item is not None:
-                    disputed.add(item)
+            dispute(text)
             continue
         digits = re.search(_NUMBER, price)[0].replace(",", "")
         dollars, _, fraction = digits.partition(".")
         if len(dollars) > 14:
+            dispute(text)
             continue
         cents = int(dollars) * 100 + int(fraction.ljust(2, "0"))
         if cents > _MAX_CENTS:
+            dispute(text)
             continue
         value = {"amountCents": cents, "excerpt": excerpt}
         key = label.strip().casefold()
@@ -378,6 +389,8 @@ def _extract(body, lines):
         item = resolve(label)
         if item is not None:
             candidates[item].append(value)
+        else:
+            dispute(text)
     return {"suggestions": [dict(values[0], itemId=item) for item, values in candidates.items()
                             if len(values) == 1 and item not in disputed], "separate": separate}
 

@@ -318,6 +318,16 @@ Total: CAD 600"""
             mid = receive(self.db, providerMessageId=str(i), body=body)["replyId"]
             self.assertEqual(r.analyze_estimate(self.db, "thread", mid)["suggestions"], [])
 
+    def test_revised_price_with_different_separator_withholds_earlier_offer(self):
+        for i, correction in enumerate(("Tap - USD 80", "Tap — withdrawn", "Tap CAD 30-60",
+                                        "USD 100 for Tap", "Tap: CAD 90071992547409.92")):
+            body = f"Tap: CAD 25\n{correction}\nItem 18: CAD 0"
+            mid = receive(self.db, providerMessageId=str(i), body=body)["replyId"]
+            result = r.analyze_estimate(self.db, "thread", mid)
+            self.assertEqual([s["itemId"] for s in result["suggestions"]], ["18"], correction)
+            with self.assertRaises(r.ReplyError):
+                r.save_estimates(self.db, "thread", edit({"itemId": "9", "amountCents": 2500, "replyId": mid}))
+
     def test_simultaneous_edits_have_a_single_winner_and_replay(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "test.sqlite"

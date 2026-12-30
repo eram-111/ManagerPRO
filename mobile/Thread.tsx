@@ -1,6 +1,8 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ink, line, teal, ui } from './theme';
+import { waitForResponse } from './requestTimeout';
+export { waitForResponse } from './requestTimeout';
 
 type Message = {
   messageId: string;
@@ -79,22 +81,6 @@ export function reviewedEdits(lines: Line[], drafts: Drafts): EstimateRequest['e
   return edits;
 }
 
-// A missing acknowledgement must release the controls. Retrying a save reuses
-// its operation ID because the server may already have committed the request.
-export async function waitForResponse<T>(request: Promise<T>, timeoutMs = 20_000): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      request,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Response timed out')), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export function matchesReceipt(order: EstimateReceipt, edits: EstimateRequest['edits'], result: EstimateReceipt) {
   if (result.threadId !== order.threadId || result.workOrderId !== order.workOrderId ||
       result.unitId !== order.unitId || result.revision !== order.revision + 1 ||
@@ -120,6 +106,25 @@ const price = String.raw`(?:(?:CAD(?:\s*\$)?|CA?\$)\s*(${numeric})|\$?(${numeric
 const leadingPrice = new RegExp(String.raw`^(?:estimated?\s+)?${price}\s+for\s+`, 'i');
 const trailingPrice = new RegExp(String.raw`(?:^|[:–—\s])${price}\.?$`, 'i');
 
+function quotedItem(order: EstimateReceipt, excerpt: string, itemId: string) {
+  const text = excerpt.trim();
+  const leading = leadingPrice.exec(text);
+  const trailing = trailingPrice.exec(text);
+  const label = (leading ? text.slice(leading[0].length).replace(/\.$/, '')
+    : text.slice(0, trailing?.index)).trim().replace(/(?:[:–—]| -)$/, '').trim();
+  if (!label || /^(?:total|subtotal|grand total|tax|[hgpq]st|lump[ -]sum|both|all work)$/i.test(label)) return false;
+  const names = order.lines.filter(line =>
+    [line.name, ...[' — ', ' - ', ' '].map(sep => line.room + sep + line.name)]
+      .some(name => name.toLowerCase() === label.toLowerCase()));
+  const explicit = /^item\s+#?(.+)$/i.exec(label);
+  if (explicit) {
+    const ordinal = order.lines.findIndex((_, i) => String(i + 1) === explicit[1]);
+    return itemId === explicit[1] && (ordinal < 0 || order.lines[ordinal].itemId === itemId) &&
+      names.every(line => line.itemId === itemId);
+  }
+  return names.length === 1 && names[0].itemId === itemId;
+}
+
 function quotedCents(excerpt: string) {
   const text = excerpt.trim();
   const match = leadingPrice.exec(text) ?? trailingPrice.exec(text);
@@ -133,7 +138,7 @@ export function matchesReply(order: EstimateReceipt, message: Message, result: E
       !Array.isArray(result.suggestions) || !Array.isArray(result.separate)) return false;
   const items = new Set(order.lines.map(l => l.itemId));
   const excerpts = new Set(message.body.split(/[\r\n\u0085\u2028\u2029]/));
-  return result.suggestions.every(s => items.delete(s.itemId)) &&
+  return result.suggestions.every(s => items.delete(s.itemId) && quotedItem(order, s.excerpt, s.itemId)) &&
     result.separate.every(s => s.kind === 'tax' || s.kind === 'unallocated') &&
     [...result.suggestions, ...result.separate].every(s =>
       Number.isSafeInteger(s.amountCents) && s.amountCents >= 0 && excerpts.has(s.excerpt) &&

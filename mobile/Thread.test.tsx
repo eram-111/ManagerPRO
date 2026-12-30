@@ -129,3 +129,16 @@ test('a save response must preserve every untouched line, its identity and the o
     { lines: [saved, { ...trim, estimateCents: 0 }] }, { lines: [trim, { ...saved, room: 'Hall' }] },
   ]) assert.equal(matchesReceipt(thread, edits, { ...valid, ...bad }), false);
 });
+
+test('a valid CAD amount must belong to the proposed item, never the total or another line', () => {
+  const original = analysis.suggestions[0];
+  for (const bad of [{ ...original, itemId: '4' },
+    { ...original, excerpt: 'Total: CAD 60', amountCents: 6000 }]) {
+    assert.equal(matchesReply(thread, message, { ...analysis, suggestions: [bad] }), false);
+  }
+  for (const excerpt of ['Hall — Trim: CAD 31.01', 'Trim - CAD 31.01', 'CAD 31.01 for Hall Trim.']) {
+    assert.ok(matchesReply(thread, { ...message, body: excerpt }, {
+      ...analysis, suggestions: [{ ...original, excerpt }], separate: [],
+    }), excerpt);
+  }
+});
