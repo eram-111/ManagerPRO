@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,17 +99,33 @@ class P9ReportAndFixtureTests(unittest.TestCase):
         )
         self.assertTrue(any(t.get("quote") is not None for t in by_id["b1-201"]["tasks"]))
 
-    def test_integrated_i1_i2_work_api_route_parity_when_merged(self):
-        """Regression gate for DEF-01..DEF-06 once I1 and I2 are merged together."""
-        mobile_api = ROOT / "mobile" / "api.ts"
-        server_api = ROOT / "server" / "api.py"
-        if not mobile_api.is_file():
-            self.skipTest("mobile/api.ts not present on starter main (applies after I1+I2 merge)")
-        server_text = server_api.read_text(encoding="utf-8")
-        if "/v1/replies/threads/<thread_id>" not in server_text:
-            self.skipTest("I2 P4 reply routes not present in server/api.py yet")
+    def test_integrated_work_api_route_parity(self):
+        """Check the routes exercised by mobile/api.test.ts against the registered Flask app."""
+        from server.api import create_app
 
-        client_text = mobile_api.read_text(encoding="utf-8")
+        with TemporaryDirectory() as directory:
+            app = create_app(Path(directory) / "p9.sqlite")
+            routes = app.url_map.bind("localhost")
+            thread = "/v1/replies/threads/thread:1"
+            message = thread + "/messages/reply:2"
+            for method, path in (
+                ("GET", thread),
+                ("POST", message + "/read"),
+                ("POST", message + "/analyze"),
+                ("POST", thread + "/estimates"),
+            ):
+                with self.subTest(method=method, path=path):
+                    self.assertTrue(routes.test(path, method=method))
+            client = app.test_client()
+            for path, key in (
+                ("/v1/replies/read-ids", "replyIds"),
+                ("/v1/tasks/history?after=0&limit=100", "events"),
+            ):
+                response = client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertIsInstance(response.json[key], list)
+
+        client_text = (ROOT / "mobile" / "api.ts").read_text(encoding="utf-8")
         self.assertIn("/replies/threads/", client_text, "DEF-01..04: workApi must use /replies/threads/ prefix")
         self.assertIn("/replies/read-ids", client_text, "DEF-05: workApi.readReplyIds must call /replies/read-ids")
         self.assertNotIn("'/replies/read'", client_text, "DEF-05: stale /replies/read path still present")
