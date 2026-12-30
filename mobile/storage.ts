@@ -44,8 +44,7 @@ export type OutboxOperationKind =
   | 'contractor_upsert'
   | 'contractor_delete'
   | 'task_upsert'
-  | 'task_delete'
-  | 'work_order_upsert';
+  | 'task_delete';
 
 export class StorageError extends Error {
   readonly code: string;

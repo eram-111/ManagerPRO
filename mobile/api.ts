@@ -9,14 +9,28 @@ import { isOpaqueId } from './review';
 import { createHttpSyncTransport, SyncTransportError } from './sync';
 
 const id = encodeURIComponent;
-const thread = (key: string) => '/threads/' + id(key);
+const thread = (key: string) => '/replies/threads/' + id(key);
+const message = (key: string, reply: string) => thread(key) + '/messages/' + id(reply);
 const draft = (key: string) => '/mail/drafts/' + id(key);
 
 export const workApi = {
-  history: (cursor: number) => read<HistoryEvent[]>('/tasks/history?after=' + cursor + '&limit=100'),
-  readReplyIds: () => read<string[]>('/replies/read'),
-  acknowledge: (key: string, reply: string) =>
-    request<void>(thread(key) + '/replies/' + id(reply) + '/read', 'POST', {}),
+  async history(cursor: number) {
+    const result = await read<{ events: HistoryEvent[] }>('/tasks/history?after=' + cursor + '&limit=100');
+    if (!Array.isArray(result.events)) throw new Error('Unexpected task history');
+    return result.events;
+  },
+  async readReplyIds() {
+    const result = await read<{ replyIds: string[] }>('/replies/read-ids');
+    if (!Array.isArray(result.replyIds) || !result.replyIds.every(isOpaqueId)) throw new Error('Unexpected read receipts');
+    return result.replyIds;
+  },
+  async acknowledge(key: string, reply: string) {
+    const receipt = await request<{ threadId: string; replyId: string; unread: boolean }>(
+      message(key, reply) + '/read', 'POST', {});
+    if (receipt.threadId !== key || receipt.replyId !== reply || receipt.unread !== false) {
+      throw new Error('Unconfirmed read receipt');
+    }
+  },
   async thread(key: string, unitId: string) {
     const result = await read<ReplyThread>(thread(key));
     if (result.threadId !== key || result.unitId !== unitId || !Array.isArray(result.messages) ||
@@ -24,9 +38,9 @@ export const workApi = {
     return result;
   },
   analyze: (key: string, replyId: string) =>
-    request<EstimateAnalysis>(thread(key) + '/analyze', 'POST', { replyId }),
+    request<EstimateAnalysis>(message(key, replyId) + '/analyze', 'POST', {}),
   save: (key: string, body: EstimateRequest) =>
-    request<EstimateReceipt>(thread(key) + '/estimates', 'PUT', body),
+    request<EstimateReceipt>(thread(key) + '/estimates', 'POST', body),
 };
 
 // Older I2 builds lack the product routes. Keep pending operations retryable on

@@ -393,10 +393,6 @@ export function createHttpSyncTransport(options: HttpTransportOptions): SyncTran
           path = `/v1/tasks/${encodeURIComponent(op.entityId)}`;
           method = 'DELETE';
           break;
-        case 'work_order_upsert':
-          path = `/v1/work-orders/${encodeURIComponent(op.entityId)}`;
-          method = 'PUT';
-          break;
         default:
           throw new SyncTransportError(`Unsupported resource operation kind: ${op.kind}`, {
             retryable: false,

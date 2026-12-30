@@ -200,3 +200,38 @@ test('workApi thread validates thread identity and structure', async t => {
   payload = { ...payload, unitId: 'other-unit' };
   await assert.rejects(workApi.thread('thread-1', 'maple-210'), /Unexpected thread/);
 });
+
+test('work session unwraps history and read IDs and uses the server message and estimate routes', async t => {
+  const root = '/v1/replies/threads/thread%3A1';
+  const message = root + '/messages/reply%3A2';
+  const estimate = { operationId: 'save-1', revision: 3, edits: [{ itemId: '5', amountCents: 0 }] };
+  const requests: [string, string, unknown, unknown][] = [
+    ['GET', '/v1/tasks/history?after=8&limit=100', null, { events: [{ cursor: 9 }] }],
+    ['GET', '/v1/replies/read-ids', null, { replyIds: ['reply:2'] }],
+    ['GET', root, null, { threadId: 'thread:1', unitId: 'unit', messages: [], lines: [] }],
+    ['POST', message + '/read', {}, { threadId: 'thread:1', replyId: 'reply:2', unread: false }],
+    ['POST', message + '/analyze', {}, { replyId: 'reply:2', suggestions: [], separate: [] }],
+    ['POST', root + '/estimates', estimate, { revision: 4 }],
+  ];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const [method, path, body, response] = requests.shift()!;
+    assert.equal(url, origin + path);
+    assert.equal(init.method, method);
+    assert.deepEqual(init.body ? JSON.parse(String(init.body)) : null, body);
+    return Response.json(response);
+  });
+  assert.deepEqual(await workApi.history(8), [{ cursor: 9 }]);
+  assert.deepEqual(await workApi.readReplyIds(), ['reply:2']);
+  await workApi.thread('thread:1', 'unit');
+  await workApi.acknowledge('thread:1', 'reply:2');
+  assert.equal((await workApi.analyze('thread:1', 'reply:2')).replyId, 'reply:2');
+  assert.equal((await workApi.save('thread:1', estimate)).revision, 4);
+  assert.equal(requests.length, 0);
+});
+
+test('bad envelopes or unrelated receipts never silently advance work state', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ replyId: 'other', unread: false }));
+  await assert.rejects(workApi.history(0), /history/);
+  await assert.rejects(workApi.readReplyIds(), /read receipts/);
+  await assert.rejects(workApi.acknowledge('thread', 'reply'), /Unconfirmed/);
+});
