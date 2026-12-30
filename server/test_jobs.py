@@ -290,6 +290,37 @@ class ExportJobsTests(unittest.TestCase):
         self.assertEqual(jobs.list_jobs(self.db), [])
         self.assertFalse(self.storage.exists())
 
+    def test_no_jobs_without_completion_ledger_even_when_draft_is_fully_rated(self):
+        with sqlite3.connect(":memory:") as db:
+            self.addCleanup(db.close)
+            _make_b1_tables(db)
+            jobs.initialize(db)
+            db.execute("INSERT INTO inspections VALUES ('draft','u','t','move_in',NULL,?)",
+                       (json.dumps([{"itemId": "1", "room": "Hall", "name": "Door"}]),))
+            db.execute("INSERT INTO inspection_revisions VALUES ('draft',1,'save',X'01','review','2026-12-20T09:00:00Z')")
+            db.execute("INSERT INTO inspection_observations VALUES ('draft','1',1,'rated',4,'','[]',NULL,NULL)")
+            db.commit()
+            with self.assertRaises(ExportJobError):
+                jobs.enqueue_completion_exports(db, inspection_id="draft", completion_event_id="made-up",
+                                                completion_date="2026-12-20")
+            self.assertEqual(jobs.list_jobs(db), [])
+
+    def test_frozen_b1_baseline_and_exact_completion_date(self):
+        _seed_completed_pair(self.db, inspection_id="out", event_id="event", unit_id="unit",
+                             tenancy_id="stay", completion_date="2026-12-31", op_suffix="frozen")
+        checklist = [
+            {"itemId": "1", "room": "Entrance", "name": "Door", "rating": 4, "note": "Frozen"},
+            {"itemId": "2", "room": "Kitchen", "name": "Sink", "rating": None, "note": "Blocked"},
+        ]
+        self.db.execute("UPDATE inspections SET checklist_json=? WHERE inspection_id='out'", (json.dumps(checklist),))
+        self.db.commit()
+        rows = jobs.load_completion_snapshot(self.db, "out")["items"]
+        self.assertEqual([(r["beforeRating"], r["beforeNote"]) for r in rows], [(4, "Frozen"), (None, "Blocked")])
+        with self.assertRaises(ExportJobError) as caught:
+            jobs.enqueue_completion_exports(self.db, inspection_id="out", completion_event_id="event",
+                                            completion_date="2026-12-01")
+        self.assertEqual(caught.exception.status, 409)
+
     def test_completion_and_monthly_idempotency_and_immutable_snapshot_revision(self):
         _seed_completed_pair(
             self.db,
@@ -470,6 +501,8 @@ class ExportJobsTests(unittest.TestCase):
             b_res = jobs.process_job(conn, month_key, self.storage)
             self.assertFalse(b_res["stale"])
             self.assertEqual(b_res["job"]["attempts"], 2)
+            # Different bytes even when both workers run in the same clock second.
+            snaps[0]["building"] = "Obsolete snapshot from worker A"
             return snaps
 
         worker_a = jobs.process_job(

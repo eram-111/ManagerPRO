@@ -579,6 +579,31 @@ class WorkbookTests(unittest.TestCase):
         self.assertEqual(workbooks.sanitize_excel_text("\ufeff=1+1"), "'\ufeff=1+1")
         self.assertEqual(workbooks.sanitize_excel_text("Plain note"), "Plain note")
 
+    def test_import_flags_and_validation_errors_are_not_treated_as_malformed_xml(self):
+        raw = SAMPLE_XLSX.read_bytes()
+        with self.assertRaises(WorkbookError) as caught:
+            workbooks.preview_import(raw, unit_id="unit", tenancy_id="bad/id")
+        self.assertEqual(caught.exception.field, "tenancy_id")
+        with self.assertRaises(WorkbookError) as caught:
+            workbooks.preview_import(PORTFOLIO_XLSX.read_bytes(), include_move_out="false")
+        self.assertEqual(caught.exception.field, "include_move_out")
+
+    def test_underreported_dimensions_cannot_hide_duplicate_items(self):
+        raw = _xlsx_bytes({"Move-in": [
+            ["Item", "Room", "What to check", "Age at move-in", "Rating (1 to 5)", "Note"],
+            [1, "Hall", "Door", "1 year", 4, ""],
+            [1, "Hall", "Floor", "1 year", 5, ""],
+        ]})
+        buf = io.BytesIO()
+        with ZipFile(io.BytesIO(raw)) as source, ZipFile(buf, "w") as target:
+            for name in source.namelist():
+                content = source.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    content = content.replace(b'A1:F3', b'A1:F2')
+                target.writestr(name, content)
+        preview = workbooks.preview_import(buf.getvalue(), unit_id="u", tenancy_id="t")
+        self.assertTrue(any(e["code"] == "duplicate_item_id" and e["row"] == 3 for e in preview["errors"]))
+
     def test_malformed_xml_interior_blank_header_move_out_toggle_and_snapshot_invariants(self):
         # Malformed xl/workbook.xml returns clean 422 WorkbookError (not ParseError 500).
         bad_xml = io.BytesIO()
@@ -690,6 +715,8 @@ class WorkbookTests(unittest.TestCase):
             workbooks.build_monthly_rollup_bytes("2026-12", [], generated_at="2026-12-01")
 
     def test_completion_and_monthly_guards_boundaries_and_ordering(self):
+        for invalid in ("2026-12\n", "0000-12", "2026-１２"):
+            self.assertFalse(workbooks.valid_month(invalid))
         # Reject finalLabel on non-decline row.
         bad = _sample_snapshot()
         bad["items"][0]["finalLabel"] = "normal_wear"

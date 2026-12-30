@@ -22,6 +22,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from tempfile import NamedTemporaryFile
 from typing import Any
 from uuid import uuid4
 
@@ -252,32 +253,6 @@ def _output_key_for_job(job: dict[str, Any]) -> tuple[str, str]:
     return key, filename
 
 
-def _atomic_write_bytes(storage_dir: Path, output_key: str, content: bytes) -> str:
-    root = Path(storage_dir).resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    target = _resolve_artifact_path(root, output_key)
-    digest = sha256(content).hexdigest()
-    tmp_path = root / f".tmp-{output_key}-{uuid4().hex}"
-    try:
-        with open(tmp_path, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        try:
-            os.chmod(tmp_path, 0o600)
-        except OSError:
-            pass
-        os.replace(tmp_path, target)
-    except Exception:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
-        raise
-    return digest
-
-
 def _verify_file_digest(storage_dir: Path, output_key: str, expected_sha256: str) -> bool:
     target = _resolve_artifact_path(storage_dir, output_key)
     if not target.is_file():
@@ -295,9 +270,8 @@ def enqueue_completion_exports(
 ) -> dict[str, Any]:
     """Queue D6 completion + monthly jobs for a completed inspection (never drafts).
 
-    When B1 tables are installed, confirms the inspection exists, has a non-empty
-    checklist, and has zero unrated items. When P1's ``inspection_completions``
-    table exists, confirms ``completion_event_id`` exists so foreign keys hold.
+    Require a matching P1 completion event. When B1 tables are installed, check
+    the checklist and ratings at the confirmed revision, even on later retries.
     Calling again with the same ``completion_event_id`` is idempotent.
     """
     if not valid_opaque_id(inspection_id):
@@ -313,52 +287,48 @@ def enqueue_completion_exports(
     now_iso = _utc_now_iso()
 
     with _write_transaction(db):
-        if _table_exists(db, "inspection_completions"):
-            comp_row = db.execute(
-                "SELECT inspection_id, reporting_month FROM inspection_completions WHERE completion_event_id = ?",
-                (completion_event_id,),
-            ).fetchone()
-            if comp_row is None:
-                raise ExportJobError(
-                    "Completion record not found in inspection_completions",
-                    status=404,
-                    field="completion_event_id",
-                )
-            if str(comp_row[0]) != inspection_id or str(comp_row[1]) != reporting_month:
-                raise ExportJobError(
-                    "completion_event_id does not match inspection_id or reporting_month",
-                    status=409,
-                    field="completion_event_id",
-                )
+        if not _table_exists(db, "inspection_completions"):
+            raise ExportJobError("Completion ledger is not initialized", status=409)
+        comp_row = db.execute(
+            """SELECT inspection_id, reporting_month, completion_date, confirmed_revision
+               FROM inspection_completions WHERE completion_event_id = ?""",
+            (completion_event_id,),
+        ).fetchone()
+        if comp_row is None:
+            raise ExportJobError("Completion record not found", status=404, field="completion_event_id")
+        if tuple(comp_row[:3]) != (inspection_id, reporting_month, completion_date):
+            raise ExportJobError(
+                "Completion event does not match this inspection and date",
+                status=409, field="completion_event_id",
+            )
 
         if (
             _table_exists(db, "inspections")
             and _table_exists(db, "inspection_revisions")
             and _table_exists(db, "inspection_observations")
         ):
-            latest = db.execute(
+            confirmed = db.execute(
                 """
                 SELECT checklist_json, revision
                 FROM inspections JOIN inspection_revisions USING (inspection_id)
-                WHERE inspection_id = ?
-                ORDER BY revision DESC LIMIT 1
+                WHERE inspection_id = ? AND revision = ?
                 """,
-                (inspection_id,),
+                (inspection_id, comp_row[3]),
             ).fetchone()
-            if latest is None:
+            if confirmed is None:
                 raise ExportJobError(
                     "Inspection not found; cannot enqueue export",
                     status=404,
                     field="inspection_id",
                 )
-            checklist = json.loads(latest[0])
+            checklist = json.loads(confirmed[0])
             if not checklist:
                 raise ExportJobError(
                     "Empty checklist cannot trigger D6 exports",
                     status=422,
                     field="inspection_id",
                 )
-            revision = latest[1]
+            revision = confirmed[1]
             rated_ids = {
                 row[0]
                 for row in db.execute(
@@ -596,17 +566,18 @@ def load_completion_snapshot(db: sqlite3.Connection, inspection_id: str) -> dict
                 ldata = _row_to_mapping(lrow, line_cols)
                 order_lines[str(ldata["item_id"])] = ldata
 
-    selected_ids = set(order_lines.keys())
-    if not selected_ids and isinstance(receipt.get("workOrder"), dict):
-        for rline in receipt["workOrder"].get("lines", []):
-            if isinstance(rline, dict) and rline.get("itemId") is not None:
-                selected_ids.add(str(rline["itemId"]))
+    if len(order_lines) != comp["selected_count"]:
+        raise ExportJobError("Completion and repair line counts disagree", status=409)
 
     items: list[dict[str, Any]] = []
     for entry in checklist:
         item_id = str(entry["itemId"])
         after = current_obs.get(item_id, {})
-        if has_b1_baseline:
+        # B1 freezes the reviewed move-in fields on each move-out checklist.
+        # A frozen null rating is meaningful even if another record has a score.
+        if comp["kind"] == "move_out" and "rating" in entry:
+            before = entry
+        elif has_b1_baseline:
             before = baseline_obs.get(item_id, {})
         elif comp["kind"] == "move_out":
             before = demo_baseline_items.get(item_id, {})
@@ -802,9 +773,9 @@ def process_job(
     assert claimed_job is not None
     claimed_rev = claimed_job["source_revision"]
     claimed_attempt = claimed_job["attempts"]
-    output_key, filename = _output_key_for_job(claimed_job)
-
+    pending = None
     try:
+        output_key, filename = _output_key_for_job(claimed_job)
         if claimed_job["job_kind"] == "completion_workbook":
             if not valid_opaque_id(claimed_job["inspection_id"]):
                 raise ExportJobError("Completion export job is missing inspection_id", status=422)
@@ -833,7 +804,17 @@ def process_job(
                 source_revision=claimed_rev,
                 generated_at=generated_at,
             )
-        digest = _atomic_write_bytes(storage_path, output_key, content)
+        # Build and fsync a private file outside the SQLite write lock. A
+        # reclaimed worker may only remove its own unpublished temporary file.
+        storage_path.mkdir(parents=True, exist_ok=True)
+        target = _resolve_artifact_path(storage_path, output_key)
+        digest = sha256(content).hexdigest()
+        with NamedTemporaryFile(dir=storage_path, prefix=".tmp-", delete=False) as handle:
+            pending = Path(handle.name)
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return _publish_artifact(db, claimed_job, pending, target, filename, digest, len(content))
     except Exception as exc:
         err_text = str(exc)[:500]
         fail_iso = _utc_now_iso()
@@ -861,9 +842,25 @@ def process_job(
                 (f"run-{uuid4().hex[:16]}", job_key, claimed_attempt, claimed_rev, err_text, fail_iso),
             )
         raise
+    finally:
+        if pending is not None:
+            pending.unlink(missing_ok=True)
 
+
+def _publish_artifact(
+    db: sqlite3.Connection,
+    claimed_job: dict[str, Any],
+    pending: Path,
+    target: Path,
+    filename: str,
+    digest: str,
+    size_bytes: int,
+) -> dict[str, Any]:
+    job_key = claimed_job["job_key"]
+    claimed_rev = claimed_job["source_revision"]
+    claimed_attempt = claimed_job["attempts"]
+    output_key = target.name
     stale = False
-    delete_own_output = False
     stale_keys: list[str] = []
     committed_artifact: dict[str, Any] | None = None
     done_iso = _utc_now_iso()
@@ -875,8 +872,9 @@ def process_job(
             or current["status"] != "running"
         ):
             stale = True
-            delete_own_output = current["output_key"] != output_key
         else:
+            # Check ownership and replace the shared path under the same lock.
+            os.replace(pending, target)
             stale_rows = db.execute(
                 """
                 SELECT output_key FROM export_artifacts
@@ -916,7 +914,7 @@ def process_job(
                     claimed_rev,
                     filename,
                     WORKBOOK_CONTENT_TYPE,
-                    len(content),
+                    size_bytes,
                     digest,
                     done_iso,
                 ),
@@ -943,10 +941,8 @@ def process_job(
             ).fetchone()
             committed_artifact = _row_to_mapping(art_row, _ARTIFACT_COLS)
 
-    if stale and delete_own_output:
-        _cleanup_superseded_files(storage_path, [output_key])
-    elif stale_keys:
-        _cleanup_superseded_files(storage_path, stale_keys)
+    if stale_keys:
+        _cleanup_superseded_files(target.parent, stale_keys)
 
     return {
         "reused": False,

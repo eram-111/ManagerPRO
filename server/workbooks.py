@@ -222,10 +222,10 @@ def valid_iso_date(value: Any) -> bool:
 
 def valid_month(value: Any) -> bool:
     """Accept strict YYYY-MM reporting months (01..12)."""
-    if not isinstance(value, str) or not _MONTH_RE.match(value):
+    if not isinstance(value, str) or not _MONTH_RE.fullmatch(value) or not value.isascii():
         return False
     month = int(value[5:7])
-    return 1 <= month <= 12
+    return value[:4] != "0000" and 1 <= month <= 12
 
 
 def sanitize_excel_text(value: Any) -> str:
@@ -553,6 +553,9 @@ def _read_sheet_rows(
     errors: list[dict[str, Any]],
 ) -> tuple[dict[str, int] | None, list[tuple[int, list[Any]]]]:
     """Read header and non-empty data rows safely with bounded row/column limits."""
+    # Excel's cached dimension can be stale and truncate valid rows, including
+    # duplicates. Stream the actual cells and enforce the limits below.
+    ws.reset_dimensions()
     col_map: dict[str, int] | None = None
     data_rows: list[tuple[int, list[Any]]] = []
     for row_num, row_cells in enumerate(ws.iter_rows(values_only=False), start=1):
@@ -671,6 +674,8 @@ def _analyze_import(
             "workbook_format must be 'auto', 'move_in_baseline', or 'portfolio'",
             field="workbook_format",
         )
+    if type(include_move_out) is not bool:
+        raise WorkbookError("include_move_out must be a boolean", field="include_move_out")
     safe_name = _safe_filename(filename)
     _inspect_xlsx_bytes(data)
     source_sha = sha256(data).hexdigest()
@@ -685,7 +690,7 @@ def _analyze_import(
 
     try:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=False)
-    except (BadZipFile, ET.ParseError, KeyError, ValueError, OSError, InvalidFileException) as exc:
+    except (BadZipFile, ET.ParseError, KeyError, IndexError, ValueError, OSError, InvalidFileException) as exc:
         raise WorkbookError("Workbook XML is malformed or unreadable", status=422, field="file") from exc
     try:
         sheet_names = list(wb.sheetnames)
@@ -954,7 +959,9 @@ def _analyze_import(
                                 blank_rating_count += 1
                             move_out_row_count += 1
             parsed_units = units_meta
-    except (BadZipFile, ET.ParseError, KeyError, ValueError, OSError, InvalidFileException) as exc:
+    except WorkbookError:
+        raise
+    except (BadZipFile, ET.ParseError, KeyError, IndexError, ValueError, OSError, InvalidFileException) as exc:
         raise WorkbookError("Workbook XML is malformed or unreadable", status=422, field="file") from exc
     finally:
         wb.close()
