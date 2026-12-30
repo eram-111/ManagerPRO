@@ -129,14 +129,20 @@ def initialize(db: sqlite3.Connection) -> None:
 def _write_transaction(db: sqlite3.Connection):
     if db.in_transaction:
         raise RuntimeError("Modify media records on an idle connection")
-    db.execute("PRAGMA foreign_keys = ON")
-    db.execute("BEGIN IMMEDIATE")
+    previous_fk = db.execute("PRAGMA foreign_keys").fetchone()[0]
+    if not previous_fk:
+        db.execute("PRAGMA foreign_keys = ON")
     try:
-        yield
-        db.execute("COMMIT")
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            db.execute("COMMIT")
+        finally:
+            if db.in_transaction:
+                db.execute("ROLLBACK")
     finally:
-        if db.in_transaction:
-            db.execute("ROLLBACK")
+        if not previous_fk and not db.in_transaction:
+            db.execute("PRAGMA foreign_keys = OFF")
 
 
 def _validate_opaque_id(value: Any, *, field: str, media_id: str | None = None) -> str:
@@ -505,6 +511,55 @@ def _write_verified_temp(storage_root: Path, data: bytes, expected_sha256: str, 
         raise
 
 
+def _check_existing_media(
+    db: sqlite3.Connection,
+    root: Path,
+    existing: tuple[Any, ...],
+    *,
+    valid_id: str,
+    canonical_type: str,
+    payload_len: int,
+    actual_sha256: str,
+    valid_owner: dict[str, str],
+    valid_room: str,
+    valid_date: str | None,
+    valid_captured_at: str | None,
+    valid_item_ids: list[str],
+) -> dict[str, Any]:
+    if existing[13] != 1:
+        raise MediaError(
+            "Existing media record is not verified",
+            status=409,
+            media_id=valid_id,
+        )
+    existing_initial_items = json.loads(existing[12])
+    if (
+        existing[2] != canonical_type
+        or existing[4] != payload_len
+        or existing[5] != actual_sha256
+        or existing[6] != valid_owner["unitId"]
+        or existing[7] != valid_owner["tenancyId"]
+        or existing[8] != valid_owner["inspectionId"]
+        or existing[9] != valid_room
+        or existing[10] != valid_date
+        or existing[11] != valid_captured_at
+        or existing_initial_items != valid_item_ids
+    ):
+        raise MediaError(
+            "mediaId already exists with a different payload or metadata",
+            status=409,
+            media_id=valid_id,
+        )
+    existing_path = _resolve_object_path(root, existing[1])
+    _verify_file_on_disk(
+        existing_path,
+        expected_size=existing[4],
+        expected_sha256=existing[5],
+        media_id=valid_id,
+    )
+    return _receipt_from_row(db, existing)
+
+
 def store_media(
     db: sqlite3.Connection,
     media_id: str,
@@ -576,44 +631,45 @@ def store_media(
     object_key = f"objects/{id_digest[:2]}/{id_digest}{extension}"
     target_path = _resolve_object_path(root, object_key)
 
+    if db.in_transaction:
+        raise RuntimeError("Modify media records on an idle connection")
+    existing = _fetch_row(db, valid_id)
+    if existing is not None:
+        return _check_existing_media(
+            db,
+            root,
+            existing,
+            valid_id=valid_id,
+            canonical_type=canonical_type,
+            payload_len=len(payload),
+            actual_sha256=actual_sha256,
+            valid_owner=valid_owner,
+            valid_room=valid_room,
+            valid_date=valid_date,
+            valid_captured_at=valid_captured_at,
+            valid_item_ids=valid_item_ids,
+        )
+
     tmp_path = _write_verified_temp(root, payload, actual_sha256, media_id=valid_id)
     moved_new_object = False
     try:
         with _write_transaction(db):
             existing = _fetch_row(db, valid_id)
             if existing is not None:
-                if existing[13] != 1:
-                    raise MediaError(
-                        "Existing media record is not verified",
-                        status=409,
-                        media_id=valid_id,
-                    )
-                existing_initial_items = json.loads(existing[12])
-                if (
-                    existing[2] != canonical_type
-                    or existing[4] != len(payload)
-                    or existing[5] != actual_sha256
-                    or existing[6] != valid_owner["unitId"]
-                    or existing[7] != valid_owner["tenancyId"]
-                    or existing[8] != valid_owner["inspectionId"]
-                    or existing[9] != valid_room
-                    or existing[10] != valid_date
-                    or existing[11] != valid_captured_at
-                    or existing_initial_items != valid_item_ids
-                ):
-                    raise MediaError(
-                        "mediaId already exists with a different payload or metadata",
-                        status=409,
-                        media_id=valid_id,
-                    )
-                existing_path = _resolve_object_path(root, existing[1])
-                _verify_file_on_disk(
-                    existing_path,
-                    expected_size=existing[4],
-                    expected_sha256=existing[5],
-                    media_id=valid_id,
+                return _check_existing_media(
+                    db,
+                    root,
+                    existing,
+                    valid_id=valid_id,
+                    canonical_type=canonical_type,
+                    payload_len=len(payload),
+                    actual_sha256=actual_sha256,
+                    valid_owner=valid_owner,
+                    valid_room=valid_room,
+                    valid_date=valid_date,
+                    valid_captured_at=valid_captured_at,
+                    valid_item_ids=valid_item_ids,
                 )
-                return _receipt_from_row(db, existing)
 
             _prepare_dir(root / "objects")
             _prepare_dir(target_path.parent)

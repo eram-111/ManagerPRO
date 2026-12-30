@@ -715,6 +715,60 @@ class MediaStoreTests(unittest.TestCase):
         self.assertEqual(len(stored_files(self.root)), 1)
         self.assertEqual(temp_files(self.root), [])
 
+    def test_retry_conflict_and_busy_tx_skip_temp_write_and_restore_fk_pragma(self):
+        photo = fake_jpeg(b"fast-path")
+        other = fake_jpeg(b"different")
+        self.db.execute("PRAGMA foreign_keys = OFF")
+        first = store_media(
+            self.db,
+            "fast-1",
+            photo,
+            content_type="image/jpeg",
+            owner=self.owner_in,
+            checksum=digest(photo),
+            storage_root=self.root,
+        )
+        self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone()[0], 0)
+        self.db.execute("PRAGMA foreign_keys = ON")
+        with patch("server.media._write_verified_temp", side_effect=AssertionError("should skip temp write")):
+            replayed = store_media(
+                self.db,
+                "fast-1",
+                photo,
+                content_type="image/jpeg",
+                owner=self.owner_in,
+                checksum=digest(photo),
+                storage_root=self.root,
+            )
+            self.assertEqual(replayed, first)
+            with self.assertRaises(MediaError) as ctx:
+                store_media(
+                    self.db,
+                    "fast-1",
+                    other,
+                    content_type="image/jpeg",
+                    owner=self.owner_in,
+                    checksum=digest(other),
+                    storage_root=self.root,
+                )
+            self.assertEqual(ctx.exception.status, 409)
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                with self.assertRaises(RuntimeError):
+                    store_media(
+                        self.db,
+                        "fast-busy",
+                        photo,
+                        content_type="image/jpeg",
+                        owner=self.owner_in,
+                        checksum=digest(photo),
+                        storage_root=self.root,
+                    )
+            finally:
+                self.db.rollback()
+        self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+        self.assertEqual(temp_files(self.root), [])
+
 
 if __name__ == "__main__":
     unittest.main()
