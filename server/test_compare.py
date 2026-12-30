@@ -283,7 +283,8 @@ class CompareEngineTests(unittest.TestCase):
         ]
         observations = [
             {"itemId": "5", "state": "rated", "rating": 4, "note": "Six small nail holes", "finalLabel": "damage"},
-            {"itemId": "15", "state": "rated", "rating": 2, "note": "Water stain from above", "finalLabel": None},
+            {"itemId": "15", "state": "rated", "rating": 2, "note": "Water stain from above",
+             "mediaIds": ["p-15"], "finalLabel": None},
             {"itemId": "19", "state": "rated", "rating": 2, "note": "Worn thin along walkway", "finalLabel": None},
         ]
         suggestions = [
@@ -464,7 +465,8 @@ class CompareEngineTests(unittest.TestCase):
             compare_inspections([dup_item], [dup_item, dup_item])
 
         # Invalid item IDs (including surrounding whitespace).
-        for bad_id in (None, "", "   ", " 1", "1 ", 1, True):
+        for bad_id in (None, "", "   ", " 1", "1 ", 1, True, "a b", "a\nb", "a/b",
+                       "a\u00a0b", "a\u200bb", "a\u202eb", "..", "file:a"):
             with self.assertRaises(ComparisonError):
                 compare_inspections([{"itemId": bad_id, "rating": 4}], [])
 
@@ -510,6 +512,8 @@ class CompareEngineTests(unittest.TestCase):
             ["ftp://example.invalid/a.jpg"],
             ["data:image/png;base64,abc"],
             ["blob:abc"],
+            ["file:a"], ["HTTPS:a"], ["content:a"], ["tel:123"], ["mailto:a"],
+            ["x\u200by"], ["x\u202ey"],
             ["javascript:void(0)"],
             ["/abs/a.jpg"],
             ["photos/a.jpg"],
@@ -561,6 +565,29 @@ class CompareEngineTests(unittest.TestCase):
             with self.assertRaises(ComparisonError):
                 compare_inspections([dup_item], [], current_revision=bad_rev)
 
+    def test_current_evidence_is_scoped_to_the_item_and_stale_history_survives(self):
+        baseline = [{"itemId": "1", "rating": 4, "mediaIds": ["prior"]},
+                    {"itemId": "2", "rating": 3, "mediaIds": ["foreign"]}]
+        observations = [{"itemId": "1", "rating": 2, "mediaIds": ["current"]}]
+        suggestion = {"itemId": "1", "value": "damage", "reason": "Broken",
+                      "revision": 2, "evidenceIds": ["prior", "current"]}
+        result = compare_inspections(baseline, observations, suggestions=[suggestion], current_revision=2)
+        self.assertFalse(result["rows"][0]["suggestion"]["stale"])
+        suggestion["evidenceIds"] = ["foreign"]
+        with self.assertRaises(ComparisonError) as error:
+            compare_inspections(baseline, observations, suggestions=[suggestion], current_revision=2)
+        self.assertEqual(error.exception.field, "suggestion.evidenceIds")
+        suggestion["evidenceIds"] = ["removed"]
+        history = compare_inspections(baseline, observations, suggestions=[suggestion], current_revision=3)
+        self.assertTrue(history["rows"][0]["suggestion"]["stale"])
+
+    def test_nonfinite_provider_metadata_rejected(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(value=value), self.assertRaises(ComparisonError):
+                compare_row({"itemId": "7", "rating": 5}, {"itemId": "7", "rating": 3},
+                            suggestion={"value": "damage", "reason": "Hole",
+                                        "details": {"confidence": value}})
+
     def test_unversioned_and_premarked_stale_suggestions_stay_stale(self):
         baseline = [
             {"itemId": "1", "room": "Hall", "name": "Wall", "rating": 4, "note": ""},
@@ -582,7 +609,7 @@ class CompareEngineTests(unittest.TestCase):
                 "evidenceIds": [],
                 "revision": 3,
                 "stale": True,
-                "staleReasons": ["evidence_changed"],
+                "staleReasons": [" evidence_changed ", "evidence_changed"],
             },
         ]
         result = compare_inspections(baseline, observations, suggestions=suggestions, current_revision=3)

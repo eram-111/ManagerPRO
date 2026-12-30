@@ -10,14 +10,16 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 import copy
+import json
 from typing import Any
+from unicodedata import category
 
 VALID_RATINGS = (1, 2, 3, 4, 5)
 CHANGES = ("worse", "better", "same", "uncomparable")
 LABELS = ("normal_wear", "damage", "maintenance")
 STATES = ("pending", "rated", "not_inspected")
 
-_PATH_OR_URL_PREFIXES = ("file://", "http://", "https://", "content://", "data:", "blob:", "javascript:")
+_URI_PREFIXES = ("file:", "http:", "https:", "content:", "data:", "blob:", "javascript:", "mailto:", "tel:")
 
 
 class ComparisonError(ValueError):
@@ -44,9 +46,15 @@ class ComparisonError(ValueError):
         return payload
 
 
+def _valid_id(value: Any) -> bool:
+    return (isinstance(value, str) and bool(value) and value not in (".", "..")
+            and "/" not in value and "\\" not in value and not value.lower().startswith(_URI_PREFIXES)
+            and not any(ch.isspace() or category(ch) in ("Cc", "Cf", "Cs") for ch in value))
+
+
 def _normalize_item_id(value: Any, *, field: str = "itemId") -> str:
-    if not isinstance(value, str) or not value or value != value.strip():
-        raise ComparisonError("itemId must be a non-empty string without surrounding whitespace", field=field)
+    if not _valid_id(value):
+        raise ComparisonError("Expected an opaque item ID without paths, URLs or whitespace", field=field)
     return value
 
 
@@ -66,22 +74,9 @@ def _normalize_media_ids(value: Any, *, item_id: str | None = None, field: str =
     seen: set[str] = set()
     result: list[str] = []
     for entry in value:
-        if not isinstance(entry, str) or not entry or any(ch.isspace() for ch in entry):
+        if not _valid_id(entry):
             raise ComparisonError(
-                f"{field} entries must be non-empty strings without whitespace",
-                item_id=item_id,
-                field=field,
-            )
-        if entry in (".", "..") or any(ord(ch) < 32 or ord(ch) == 127 for ch in entry):
-            raise ComparisonError(
-                f"{field} entries must be opaque media IDs without control characters or dot segments",
-                item_id=item_id,
-                field=field,
-            )
-        lowered = entry.lower()
-        if lowered.startswith(_PATH_OR_URL_PREFIXES) or "://" in entry or "/" in entry or "\\" in entry:
-            raise ComparisonError(
-                f"{field} must contain opaque media IDs, not file paths or URLs",
+                f"{field} must contain opaque IDs without paths, URLs or whitespace",
                 item_id=item_id,
                 field=field,
             )
@@ -253,7 +248,7 @@ def _normalize_suggestion(
             if isinstance(raw_reasons, list) and raw_reasons and all(
                 isinstance(r, str) and r.strip() for r in raw_reasons
             ):
-                stale_reasons.extend(dict.fromkeys(raw_reasons))
+                stale_reasons.extend(reason.strip() for reason in raw_reasons)
             else:
                 stale_reasons.append("marked_stale")
     if current_revision is not None:
@@ -310,6 +305,11 @@ def _normalize_suggestion(
         normalized["staleReasons"] = stale_reasons
     else:
         normalized.pop("staleReasons", None)
+    # Extra provider metadata also crosses the JSON response boundary.
+    try:
+        json.dumps(normalized, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        raise ComparisonError("Invalid JSON in suggestion", item_id=item_id, field="suggestion") from None
     return normalized
 
 
@@ -437,6 +437,16 @@ def compare_row(
         change=change,
         current_revision=revision,
     )
+
+    # Prior revisions may refer to media that has since been removed.
+    if normalized_suggestion and not normalized_suggestion["stale"]:
+        linked = set(before["mediaIds"]) | set(after["mediaIds"])
+        if not linked.issuperset(normalized_suggestion["evidenceIds"]):
+            raise ComparisonError(
+                "Suggested evidence must be linked to this item",
+                item_id=item_id,
+                field="suggestion.evidenceIds",
+            )
 
     if selected_for_repair is None:
         raw_selected = observation.get("selectedForRepair", False) if observation is not None else False
