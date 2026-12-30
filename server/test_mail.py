@@ -207,6 +207,14 @@ def install_p1_p2_b4_tables(db: sqlite3.Connection) -> None:
             updated_at TEXT NOT NULL,
             deleted_at TEXT
         );
+        """
+    )
+    install_b4_tables(db)
+
+
+def install_b4_tables(db: sqlite3.Connection) -> None:
+    db.executescript(
+        """
         CREATE TABLE IF NOT EXISTS media_objects (
             media_id TEXT PRIMARY KEY NOT NULL,
             object_key TEXT NOT NULL UNIQUE,
@@ -287,6 +295,42 @@ class MailModuleTests(unittest.TestCase):
             media_resolver=self.media.resolve,
             now="2026-12-29T15:00:00Z",
         )
+
+    def test_replacement_cannot_remove_another_items_photo(self):
+        draft = self._start_default_draft()
+        with self.assertRaises(mail.MailError) as err:
+            mail.replace_draft_photo(self.db, draft["draftId"], {
+                "operationId": "swap", "revision": 1, "itemId": "4",
+                "newMediaId": "photo-rail-clear", "replaceMediaId": "photo-smoke-1"
+            }, media_resolver=self.media.resolve)
+        self.assertEqual(err.exception.field, "replaceMediaId")
+        self.assertEqual(mail.get_draft(self.db, draft["draftId"], media_resolver=self.media.resolve), draft)
+
+    def test_ai_retake_must_reference_its_own_item(self):
+        draft = self._start_default_draft()
+        with self.assertRaises(mail.MailError) as err:
+            mail.request_ai_draft(self.db, draft["draftId"], {"revision": 1},
+                media_resolver=self.media.resolve, model=lambda evidence: {
+                    "status": "retake_required", "retakeRequests": [{
+                        "itemId": "4", "mediaId": "photo-smoke-1", "reason": "Blur", "prompt": "Retake"
+                    }]})
+        self.assertEqual(err.exception.status, 502)
+        self.assertEqual(mail.get_draft(self.db, draft["draftId"], media_resolver=self.media.resolve)["revision"], 1)
+
+    def test_invalid_delivery_timestamp_is_uncertain_and_recoverable(self):
+        draft = self._start_default_draft()
+        transport = mail.FakeMailTransport(now_fn=lambda: "invalid")
+        payload = {"sendRequestId": "invalid-time", "revision": 1, "confirmed": True}
+        with self.assertRaises(mail.MailError) as err:
+            mail.send_draft(self.db, draft["draftId"], payload, transport=transport, media_resolver=self.media.resolve)
+        self.assertEqual(err.exception.delivery_state, "uncertain")
+        transport.delivered_by_request["invalid-time"]["sentAt"] = "2026-12-29T17:00:00Z"
+        receipt = mail.reconcile_send(self.db, draft["draftId"], "invalid-time", transport=transport)
+        self.assertEqual(receipt["deliveryState"], "sent")
+        self.media.items.clear()
+        self.assertEqual(mail.send_draft(self.db, draft["draftId"], payload,
+                         transport=transport, media_resolver=self.media.resolve), receipt)
+        self.assertEqual(len(transport.send_calls), 1)
 
     def test_manual_draft_edit_idempotency_and_validation(self) -> None:
         draft = self._start_default_draft()
@@ -924,7 +968,9 @@ class MailModuleTests(unittest.TestCase):
         self.assertEqual(len(transport.delivered_envelopes), 1)
 
     def test_definitive_send_failure_and_explicit_reconcile_helper(self) -> None:
-        install_p1_p2_b4_tables(self.db)
+        # This test supplies snapshots. Empty authoritative order and
+        # directory tables would correctly reject the missing records.
+        self.db.execute("CREATE TABLE inspection_completions (completion_event_id, inspection_id)")
         self.db.execute(
             "INSERT INTO inspection_completions (completion_event_id, inspection_id) VALUES ('c1', 'insp-maple-210-out')"
         )
@@ -1030,7 +1076,7 @@ class MailModuleTests(unittest.TestCase):
         self.assertEqual(len(transport.delivered_envelopes), 1)
 
     def test_b4_filesystem_blob_verification_and_security_checks(self) -> None:
-        install_p1_p2_b4_tables(self.db)
+        install_b4_tables(self.db)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "media"
             root.mkdir()

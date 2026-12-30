@@ -127,6 +127,12 @@ export type ReconcileSendResult =
 
 export type AiDraftResponse =
   | {
+      status: 'ready';
+      draftId: string;
+      revision: number;
+      aiDraft: AiDraftSnapshot;
+    }
+  | {
       status: 'retake_required';
       retakeRequests: RetakeRequest[];
       revision?: number;
@@ -149,6 +155,7 @@ export type AiDraftRequestPayload = {
   contractorId: string;
   revision: number;
   explicitRequest: true;
+  applyToDraft: false;
   unitLabel: string;
   lines: EmailLineItem[];
   mediaIds: string[];
@@ -301,7 +308,7 @@ export function hasForbiddenMultilineChars(value: string): boolean {
 }
 
 export function isValidOpaqueId(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_ID_LEN) return false;
+  if (typeof value !== 'string' || value.length === 0 || Array.from(value).length > MAX_ID_LEN) return false;
   if (value === '.' || value === '..') return false;
   if (value.includes('/') || value.includes('\\') || value.includes('://')) return false;
   const lower = value.toLowerCase();
@@ -522,9 +529,18 @@ export function createInitialEmailDraft(params: {
   contractor: EmailContractor;
   unitLabel?: string;
   attachments?: readonly EmailPhotoAttachment[];
-  initialDraft?: Partial<EmailDraftState>;
+  initialDraft?: Partial<EmailDraftState> & {
+    pendingSendRequest?: { sendRequestId: string } | null;
+    contractorId?: string;
+  };
 }): EmailDraftState {
-  const { workOrder, contractor, initialDraft } = params;
+  const { workOrder, contractor } = params;
+  const saved = params.initialDraft;
+  const savedContractor = saved?.contractorId ?? saved?.contractor?.contractorId;
+  const initialDraft = saved && (saved.workOrderId === undefined || saved.workOrderId === workOrder.workOrderId) &&
+    (saved.inspectionId === undefined || saved.inspectionId === workOrder.inspectionId) &&
+    (saved.unitId === undefined || saved.unitId === workOrder.unitId) &&
+    (savedContractor === undefined || savedContractor === contractor.contractorId) ? saved : undefined;
   const unitLabel = (params.unitLabel ?? workOrder.unitLabel ?? `Unit ${workOrder.unitId}`).trim();
   const lines = workOrder.lines.map(line => ({ ...line, mediaIds: [...line.mediaIds] }));
   const lineIdSet = new Set(lines.map(line => line.itemId));
@@ -557,10 +573,12 @@ export function createInitialEmailDraft(params: {
     aiDraft: initialDraft?.aiDraft ? { ...initialDraft.aiDraft } : null,
     pendingAiDraft: null,
     costRequestConfirmed: initialDraft?.costRequestConfirmed ?? false,
-    status: initialDraft?.status ?? 'draft',
+    // A previous process can no longer be waiting for the provider.
+    status: initialDraft?.status === 'sending' ? 'uncertain' : initialDraft?.status ?? 'draft',
     revision: initialDraft?.revision ?? 1,
-    manualDirty: initialDraft?.manualDirty ?? false,
-    pendingSendRequestId: initialDraft?.pendingSendRequestId ?? null,
+    manualDirty: initialDraft?.manualDirty ?? Boolean(initialDraft && initialDraft.draftSource !== 'ai' &&
+      (initialDraft.subject !== undefined || initialDraft.body !== undefined)),
+    pendingSendRequestId: initialDraft?.pendingSendRequestId ?? initialDraft?.pendingSendRequest?.sendRequestId ?? null,
     pendingSendFingerprint: initialDraft?.pendingSendFingerprint ?? null,
     lastError: initialDraft?.lastError ?? null,
     sentReceipt: initialDraft?.sentReceipt ?? null,
@@ -608,11 +626,14 @@ export function replaceLinePhotoInDraft(
 ): EmailDraftState {
   if (isDraftLockedForEditing(state)) return state;
   if (!state.lines.some(line => line.itemId === itemId)) return state;
-  if (!newPhoto.contentType.toLowerCase().startsWith('image/')) return state;
+  if (!newPhoto.contentType.toLowerCase().startsWith('image/') || !newPhoto.itemIds.includes(itemId) ||
+      (replaceMediaId && !state.attachments.some(a => a.mediaId === replaceMediaId && a.itemIds.includes(itemId)))) {
+    throw new Error('Check that the replacement photo belongs to this repair item.');
+  }
 
   const normalizedPhoto: EmailPhotoAttachment = {
     ...newPhoto,
-    itemIds: newPhoto.itemIds.includes(itemId) ? [...newPhoto.itemIds] : [...newPhoto.itemIds, itemId],
+    itemIds: [...newPhoto.itemIds],
   };
 
   const nextAttachments: EmailPhotoAttachment[] = [];
@@ -687,7 +708,8 @@ export function validateAiDraftResponse(
 ): { ok: true; kind: 'retake'; retakeRequests: RetakeRequest[] }
   | { ok: true; kind: 'draft'; snapshot: AiDraftSnapshot }
   | { ok: false; error: string } {
-  if (state.revision !== requestedRevision) {
+  if (state.revision !== requestedRevision || (response.revision !== undefined &&
+      response.revision !== requestedRevision && response.revision !== requestedRevision + 1)) {
     return { ok: false, error: 'Draft changed while AI drafting was running; stale response discarded.' };
   }
   const lineIdSet = new Set(state.lines.map(line => line.itemId));
@@ -698,18 +720,31 @@ export function validateAiDraftResponse(
       return { ok: false, error: 'AI retake response listed no items.' };
     }
     const validRetakes: RetakeRequest[] = [];
+    const seen = new Set<string>();
     for (const req of response.retakeRequests) {
       if (!lineIdSet.has(req.itemId)) {
         return { ok: false, error: 'AI retake response referenced an unknown item.' };
       }
-      if (req.mediaIds.some(mid => !sentMediaSet.has(mid))) {
+      if (seen.has(req.itemId) || !Array.isArray(req.mediaIds) ||
+          req.mediaIds.some(mid => !sentMediaSet.has(mid) ||
+            !state.attachments.some(a => a.mediaId === mid && a.itemIds.includes(req.itemId)))) {
         return { ok: false, error: 'AI retake response referenced an unattached photo.' };
       }
+      seen.add(req.itemId);
       validRetakes.push(req);
     }
     return { ok: true, kind: 'retake', retakeRequests: validRetakes };
   }
 
+  if ('aiDraft' in response) {
+    if (response.draftId !== state.draftId || response.aiDraft?.sourceRevision !== requestedRevision) {
+      return { ok: false, error: 'AI draft references another saved draft or revision.' };
+    }
+    response = { ...response.aiDraft, status: 'ready', revision: response.revision };
+  }
+  if (response.status !== 'ready' || !Array.isArray(response.usedItemIds) || !Array.isArray(response.usedMediaIds)) {
+    return { ok: false, error: 'Invalid AI draft response.' };
+  }
   const subject = (response.subject ?? '').trim();
   const body = (response.body ?? '').trim();
   if (!subject || subject.length > MAX_SUBJECT_LEN || /[\r\n]/.test(subject) || hasForbiddenInlineChars(subject)) {
@@ -729,7 +764,9 @@ export function validateAiDraftResponse(
     return { ok: false, error: 'AI draft did not match all selected repair items.' };
   }
   const usedMedia = response.usedMediaIds ?? [];
-  if (usedMedia.length === 0 || usedMedia.some(mid => !sentMediaSet.has(mid))) {
+  if (usedMedia.length === 0 || usedMedia.some(mid => !sentMediaSet.has(mid)) ||
+      state.lines.some(line => !state.attachments.some(a => a.itemIds.includes(line.itemId) &&
+        usedMedia.includes(a.mediaId) && a.clear && a.verified))) {
     return { ok: false, error: 'AI draft referenced an invalid photo.' };
   }
 
@@ -858,7 +895,9 @@ export function sendPayloadFingerprint(state: EmailDraftState): string {
   return JSON.stringify({
     workOrderId: state.workOrderId,
     contractorId: state.contractor.contractorId,
-    recipientEmail: state.recipientEmail.trim().toLowerCase(),
+    draftId: state.draftId,
+    revision: state.revision,
+    recipientEmail: state.recipientEmail.trim(),
     subject: state.subject.trim(),
     body: state.body.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim(),
     attachments: state.attachments.map(att => `${att.mediaId}:${att.sha256 ?? att.sizeBytes}`),
@@ -928,6 +967,43 @@ async function parseErrorResponse(response: Response, fallbackMessage: string): 
   });
 }
 
+export function verifyDelivery(receipt: EmailSendReceipt, request: SendEmailRequestPayload) {
+  if (receipt?.deliveryState !== 'sent' || receipt.sendRequestId !== request.sendRequestId ||
+      (receipt.draftId !== undefined && request.draftId !== null && receipt.draftId !== request.draftId) ||
+      !isValidOpaqueId(receipt.messageId) || !isValidOpaqueId(receipt.threadId) ||
+      typeof receipt.providerMessageId !== 'string' || !receipt.providerMessageId.trim() ||
+      !Number.isFinite(Date.parse(receipt.sentAt))) {
+    throw new EmailRequestError('Delivery receipt could not be verified. Check delivery before retrying.', {
+      status: 504, deliveryState: 'uncertain', sendRequestId: request.sendRequestId,
+    });
+  }
+  return receipt;
+}
+
+export async function saveEmailDraftHttp(apiBaseUrl: string, draft: EmailDraftState, operationId: string) {
+  if (!draft.draftId) throw new Error('Open a saved contractor draft before saving changes.');
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 15_000);
+  try {
+    const response = await fetch(
+      `${apiBaseUrl.replace(/\/$/, '')}/v1/mail/drafts/${encodeURIComponent(draft.draftId)}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
+        body: JSON.stringify({
+          operationId, revision: draft.revision, recipientEmail: draft.recipientEmail,
+          subject: draft.subject, body: draft.body, attachmentMediaIds: draft.attachments.map(a => a.mediaId),
+        }),
+      });
+    if (!response.ok) throw await parseErrorResponse(response, 'Could not save contractor email.');
+    const saved = await response.json();
+    if (saved?.draftId !== draft.draftId || saved.revision !== draft.revision + 1) {
+      throw new Error('Save unconfirmed. Retry to verify the saved email.');
+    }
+    return { draftId: draft.draftId, revision: saved.revision as number };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function requestSendEmailHttp(
   apiBaseUrl: string,
   draftId: string,
@@ -944,7 +1020,12 @@ export async function requestSendEmailHttp(
         body: JSON.stringify({
           sendRequestId: payload.sendRequestId,
           revision: payload.revision,
-          confirmed: true,
+          confirmed: payload.confirmed,
+          preview: {
+            workOrderId: payload.workOrderId, contractorId: payload.contractorId,
+            recipientEmail: payload.recipientEmail, subject: payload.subject,
+            body: payload.body, attachmentMediaIds: payload.attachmentMediaIds,
+          },
         }),
         signal: abort.signal,
       },
@@ -952,7 +1033,7 @@ export async function requestSendEmailHttp(
     if (!response.ok) {
       throw await parseErrorResponse(response, 'Could not send contractor email.');
     }
-    return (await response.json()) as EmailSendReceipt;
+    return verifyDelivery(await response.json(), payload);
   } catch (err) {
     if (err instanceof EmailRequestError) throw err;
     throw new EmailRequestError(

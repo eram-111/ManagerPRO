@@ -1,3 +1,4 @@
+import { waitForResponse } from './requestTimeout';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -42,6 +43,9 @@ import {
   removeAttachmentFromDraft,
   replaceLinePhotoInDraft,
   requestSendEmailHttp,
+  saveEmailDraftHttp,
+  sendPayloadFingerprint,
+  verifyDelivery,
   resolveSendRequestId,
   updateDraftField,
   validateAiDraftResponse,
@@ -53,7 +57,7 @@ export type EmailProps = {
   contractor: EmailContractor;
   unitLabel?: string;
   initialAttachments?: readonly EmailPhotoAttachment[];
-  initialDraft?: Partial<EmailDraftState>;
+  initialDraft?: Parameters<typeof createInitialEmailDraft>[0]['initialDraft'];
   online: boolean;
   savedState?: string;
   apiBaseUrl?: string;
@@ -105,7 +109,9 @@ export default function Email({
   onReconcileSend,
   onSent,
 }: EmailProps) {
-  const scopeKey = `${workOrder.workOrderId}::${contractor.contractorId}`;
+  // Each visit gets its own identity, even when switching A → B → A.
+  const scopeKey = useMemo(() => ({}), [workOrder.unitId, workOrder.inspectionId,
+    workOrder.workOrderId, contractor.contractorId]);
 
   const [draft, setDraft] = useState<EmailDraftState>(() =>
     createInitialEmailDraft({
@@ -130,6 +136,9 @@ export default function Email({
   const activeScopeRef = useRef(scopeKey);
   const actionLockRef = useRef(false);
   const localEditSeqRef = useRef(0);
+  const pendingSave = useRef<{ fingerprint: string; id: string } | null>(null);
+  const connected = useRef(online);
+  connected.current = online;
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
@@ -148,6 +157,7 @@ export default function Email({
     activeScopeRef.current = scopeKey;
     actionLockRef.current = false;
     localEditSeqRef.current = 0;
+    pendingSave.current = null;
     const fresh = createInitialEmailDraft({
       workOrder,
       contractor,
@@ -205,7 +215,7 @@ export default function Email({
     [draft.subject, draft.body],
   );
   const validation = useMemo(() => validateDraftForSend(draft, online), [draft, online]);
-  const locked = isDraftLockedForEditing(draft) || sending || aiLoading;
+  const locked = isDraftLockedForEditing(draft) || sending || aiLoading || savingDraft || retakingItemId !== null;
 
   const commitDraft = (updater: (prev: EmailDraftState) => EmailDraftState) => {
     const next = updater(draftRef.current);
@@ -236,7 +246,7 @@ export default function Email({
   };
 
   const handleSaveDraft = async () => {
-    if (actionLockRef.current || sending || draft.status === 'sent' || draft.status === 'uncertain') {
+    if (actionLockRef.current || locked) {
       return;
     }
     actionLockRef.current = true;
@@ -244,22 +254,29 @@ export default function Email({
     setErrorBanner(null);
     setInfoBanner(null);
     const capturedScope = activeScopeRef.current;
-    const operationId = createClientId('op-mail-save');
+    const fingerprint = sendPayloadFingerprint(draftRef.current);
+    if (pendingSave.current?.fingerprint !== fingerprint) {
+      pendingSave.current = { fingerprint, id: createClientId('op-mail-save') };
+    }
+    const operationId = pendingSave.current.id;
     try {
-      if (onSaveDraft) {
-        const result = await onSaveDraft(draftRef.current, operationId);
-        if (!mountedRef.current || activeScopeRef.current !== capturedScope) return;
-        if (result) {
-          commitDraft(prev => ({
-            ...prev,
-            draftId: result.draftId ?? prev.draftId,
-            threadId: result.threadId ?? prev.threadId,
-            replyTo: result.replyTo ?? prev.replyTo,
-            revision: result.revision ?? prev.revision,
-          }));
-        }
+      if (!onSaveDraft && !(apiBaseUrl && online && draftRef.current.draftId)) {
+        throw new Error('Draft storage is unavailable. Keep this screen open to retain your edits.');
       }
+      const result = await waitForResponse<Partial<EmailDraftState> | void>(onSaveDraft
+        ? onSaveDraft(draftRef.current, operationId)
+        : saveEmailDraftHttp(apiBaseUrl!, draftRef.current, operationId));
       if (!mountedRef.current || activeScopeRef.current !== capturedScope) return;
+      if (result) {
+        commitDraft(prev => ({
+          ...prev,
+          draftId: result.draftId ?? prev.draftId,
+          threadId: result.threadId ?? prev.threadId,
+          replyTo: result.replyTo ?? prev.replyTo,
+          revision: result.revision ?? prev.revision,
+        }));
+      }
+      pendingSave.current = null;
       setInfoBanner(
         online
           ? 'Draft saved. Leaving this screen keeps the work order pending contractor contact.'
@@ -269,8 +286,8 @@ export default function Email({
       if (!mountedRef.current || activeScopeRef.current !== capturedScope) return;
       setErrorBanner(err instanceof Error ? err.message : 'Could not save email draft.');
     } finally {
-      actionLockRef.current = false;
       if (mountedRef.current && activeScopeRef.current === capturedScope) {
+        actionLockRef.current = false;
         setSavingDraft(false);
       }
     }
@@ -288,7 +305,7 @@ export default function Email({
     setInfoBanner(null);
     const capturedScope = activeScopeRef.current;
     try {
-      const replacement = await onRetakePhoto(lineItem, unclearMediaId);
+      const replacement = await waitForResponse(onRetakePhoto(lineItem, unclearMediaId), 180_000);
       if (!mountedRef.current || activeScopeRef.current !== capturedScope) return;
       if (!replacement) {
         setInfoBanner(`Kept existing photo state for ${lineItem.room} · ${lineItem.name}.`);
@@ -306,8 +323,8 @@ export default function Email({
           : `Could not update photo for ${lineItem.room} · ${lineItem.name}.`,
       );
     } finally {
-      actionLockRef.current = false;
       if (mountedRef.current && activeScopeRef.current === capturedScope) {
+        actionLockRef.current = false;
         setRetakingItemId(null);
       }
     }
@@ -355,17 +372,18 @@ export default function Email({
     const sentMediaIds = [...readiness.readyMediaIds];
 
     try {
-      const response = await onRequestAiDraft({
+      const response = await waitForResponse(onRequestAiDraft({
         draftId: current.draftId,
         workOrderId: current.workOrderId,
         inspectionId: current.inspectionId,
         contractorId: current.contractor.contractorId,
         revision: requestedRevision,
         explicitRequest: true,
+        applyToDraft: false,
         unitLabel: current.unitLabel,
         lines: current.lines,
         mediaIds: sentMediaIds,
-      });
+      }), 60_000);
       if (!mountedRef.current || activeScopeRef.current !== capturedScope) return;
       if (localEditSeqRef.current !== capturedEditSeq) {
         setErrorBanner('Draft was edited while AI drafting was running; stale response discarded.');
@@ -413,8 +431,8 @@ export default function Email({
           : 'AI email drafting failed. Edit the draft manually or retry.',
       );
     } finally {
-      actionLockRef.current = false;
       if (mountedRef.current && activeScopeRef.current === capturedScope) {
+        actionLockRef.current = false;
         setAiLoading(false);
       }
     }
@@ -461,6 +479,10 @@ export default function Email({
 
     const current = draftRef.current;
     const isReconciling = current.status === 'uncertain';
+    if (isReconciling && !current.pendingSendRequestId) {
+      setErrorBanner('Missing delivery reference. Refresh the draft before checking delivery.');
+      return;
+    }
     if (!isReconciling) {
       const check = validateDraftForSend(current, online);
       if (!check.ok) {
@@ -508,14 +530,19 @@ export default function Email({
     try {
       // If delivery was uncertain and caller supplied a reconcile callback, reconcile FIRST!
       if (isReconciling && onReconcileSend) {
-        const recon = await onReconcileSend({
+        const recon = await waitForResponse(onReconcileSend({
           sendRequestId: resolved.sendRequestId,
           draftId: current.draftId,
           workOrderId: current.workOrderId,
-        });
+        }));
         if (!mountedRef.current || activeScopeRef.current !== capturedScope) return;
 
+        if (recon.sendRequestId !== resolved.sendRequestId ||
+            (recon.draftId && current.draftId && recon.draftId !== current.draftId)) {
+          throw new Error('Delivery response belongs to a different request. Check again.');
+        }
         if (recon.deliveryState === 'sent') {
+          verifyDelivery(recon, sendPayload);
           commitDraft(prev => ({
             ...prev,
             status: 'sent',
@@ -529,7 +556,7 @@ export default function Email({
           onSent?.(recon);
           return;
         }
-        if (recon.deliveryState === 'uncertain' || !recon.canRetrySend) {
+        if (recon.deliveryState !== 'not_sent' || recon.canRetrySend !== true || !recon.reconciled || !connected.current) {
           const msg =
             recon.error ??
             'Delivery is still uncertain with the mail provider. Check again before resending.';
@@ -546,7 +573,7 @@ export default function Email({
 
       let receipt: EmailSendReceipt;
       if (onSend) {
-        receipt = await onSend(sendPayload);
+        receipt = verifyDelivery(await waitForResponse(onSend(sendPayload)), sendPayload);
       } else if (apiBaseUrl && current.draftId) {
         receipt = await requestSendEmailHttp(apiBaseUrl, current.draftId, sendPayload);
       } else {
@@ -576,10 +603,14 @@ export default function Email({
       onSent?.(receipt);
     } catch (err) {
       if (!mountedRef.current || activeScopeRef.current !== capturedScope) return;
+      if (draftRef.current.status === 'sent') {
+        setErrorBanner('Delivery confirmed. Refresh the work order to see the latest status.');
+        return;
+      }
       const reqErr = err instanceof EmailRequestError ? err : null;
       const uncertain =
-        reqErr?.deliveryState === 'uncertain' ||
-        reqErr?.status === 504 ||
+        !reqErr || reqErr.deliveryState === 'uncertain' ||
+        (reqErr.deliveryState !== 'failed' && (reqErr.status >= 500 || reqErr.status === 0 || isReconciling)) ||
         Boolean(reqErr?.pendingSendRequestId);
       const nextStatus = uncertain ? 'uncertain' : 'failed';
       const pendingId = reqErr?.pendingSendRequestId ?? reqErr?.sendRequestId ?? resolved.sendRequestId;
@@ -600,8 +631,8 @@ export default function Email({
       setConfirmingSend(false);
       setErrorBanner(message);
     } finally {
-      actionLockRef.current = false;
       if (mountedRef.current && activeScopeRef.current === capturedScope) {
+        actionLockRef.current = false;
         setSending(false);
       }
     }
@@ -1041,11 +1072,11 @@ export default function Email({
 
       {/* Sticky Footer */}
       <View style={styles.footer}>
-        {draft.status === 'sent' && draft.sentReceipt ? (
+        {draft.status === 'sent' ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Done"
-            onPress={() => onSent?.(draft.sentReceipt!)}
+            onPress={onBack}
             style={styles.primaryButton}
           >
             <Text style={styles.primaryButtonText}>Done</Text>
@@ -1073,10 +1104,10 @@ export default function Email({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Save draft"
-              accessibilityState={{ disabled: savingDraft || sending }}
+              accessibilityState={{ disabled: locked }}
               onPress={handleSaveDraft}
-              disabled={savingDraft || sending}
-              style={[styles.secondaryButton, (savingDraft || sending) && styles.disabled]}
+              disabled={locked}
+              style={[styles.secondaryButton, locked && styles.disabled]}
             >
               <Text style={styles.secondaryButtonText}>
                 {savingDraft ? 'Saving…' : 'Save draft'}
@@ -1085,12 +1116,12 @@ export default function Email({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Review and send email"
-              accessibilityState={{ disabled: !validation.ok || sending || aiLoading }}
+              accessibilityState={{ disabled: !validation.ok || locked }}
               onPress={handleOpenSendPreview}
-              disabled={!validation.ok || sending || aiLoading}
+              disabled={!validation.ok || locked}
               style={[
                 styles.primaryButton,
-                (!validation.ok || sending || aiLoading) && styles.disabled,
+                (!validation.ok || locked) && styles.disabled,
               ]}
             >
               <Feather name="send" size={16} color="white" />

@@ -24,6 +24,8 @@ import {
   isValidEmailAddress,
   isValidOpaqueId,
   replaceLinePhotoInDraft,
+  requestSendEmailHttp,
+  saveEmailDraftHttp,
   resolveSendRequestId,
   updateDraftField,
   validateAiDraftResponse,
@@ -815,4 +817,92 @@ test('Email component: offline auto-closes send modal, AI retake response, faile
   assert.equal(sendRequests[2].sendRequestId, sendRequests[1].sendRequestId);
   tree = renderEmail(baseProps);
   assert.match(textContent(tree), /Email sent/);
+});
+
+test('restoring in-flight mail keeps its request ID and never imports another contractor’s draft', () => {
+  const initialDraft = { status: 'sending' as const, subject: 'Edited title',
+    contractorId: SAMPLE_CONTRACTOR.contractorId, pendingSendRequest: { sendRequestId: 'original' } };
+  const params = { workOrder: SAMPLE_ORDER, contractor: SAMPLE_CONTRACTOR, initialDraft };
+  const restored = createInitialEmailDraft(params);
+  assert.equal(restored.status, 'uncertain');
+  assert.equal(restored.manualDirty, true);
+  assert.equal(resolveSendRequestId(restored, () => 'new').sendRequestId, 'original');
+  const other = createInitialEmailDraft({ ...params, contractor: { ...SAMPLE_CONTRACTOR, contractorId: 'other' } });
+  assert.notEqual(other.subject, initialDraft.subject);
+  assert.equal(other.pendingSendRequestId, null);
+});
+
+test('rejects retakes for another item and AI evidence covering only one of two lines', () => {
+  const state = createInitialEmailDraft({ workOrder: SAMPLE_ORDER, contractor: SAMPLE_CONTRACTOR,
+    attachments: [PHOTO_SMOKE, PHOTO_RAIL_CLEAR] });
+  assert.throws(() => replaceLinePhotoInDraft(state, '4', PHOTO_SMOKE, PHOTO_RAIL_CLEAR.mediaId));
+  const media = state.attachments.map(a => a.mediaId);
+  assert.equal(validateAiDraftResponse({ status: 'ready', subject: state.subject, body: state.body,
+    usedItemIds: ['1', '4'], usedMediaIds: [PHOTO_SMOKE.mediaId] }, state, 1, media).ok, false);
+  assert.equal(validateAiDraftResponse({ status: 'retake_required', retakeRequests: [{
+    itemId: '4', room: 'Hallway', name: 'Stair railing', mediaIds: [PHOTO_SMOKE.mediaId],
+    reasonCode: 'unclear_photo', reason: 'Blur', prompt: 'Retake' }] }, state, 1, media).ok, false);
+});
+
+test('save retries keep their operation ID, and an unverified send cannot trigger success', async () => {
+  resetHooks();
+  const ids: string[] = [];
+  let sent = false;
+  const props = {
+    workOrder: SAMPLE_ORDER, contractor: SAMPLE_CONTRACTOR, online: true, onBack: () => {},
+    onSaveDraft: (_draft: EmailDraftState, id: string) => {
+      ids.push(id);
+      if (ids.length === 1) throw new Error('Lost response');
+      return { draftId: 'saved', revision: 2 };
+    },
+    onSend: () => ({ deliveryState: 'sent', sendRequestId: 'wrong' }),
+    onSent: () => { sent = true; },
+  };
+  for (let i = 0; i < 2; i++) await findByLabel(renderEmail(props), 'Save draft')!.props.onPress();
+  assert.equal(ids.length, 2);
+  assert.equal(ids[0], ids[1]);
+  findByLabel(renderEmail(props), 'Review and send email')!.props.onPress();
+  await findByLabel(renderEmail(props), 'Confirm and send email')!.props.onPress();
+  assert.equal(sent, false);
+  assert.ok(findByLabel(renderEmail(props), 'Check delivery and retry'));
+});
+
+test('the server AI preview must match the saved draft and revision', () => {
+  const state = createInitialEmailDraft({ workOrder: SAMPLE_ORDER, contractor: SAMPLE_CONTRACTOR,
+    attachments: [PHOTO_SMOKE, PHOTO_RAIL_CLEAR], initialDraft: { draftId: 'draft' } });
+  const media = state.attachments.map(a => a.mediaId);
+  const response = { status: 'ready' as const, draftId: 'draft', revision: 2,
+    aiDraft: { subject: state.subject, body: state.body, sourceRevision: 1,
+      usedItemIds: ['1', '4'], usedMediaIds: media } };
+  assert.ok(validateAiDraftResponse(response, state, 1, media).ok);
+  assert.equal(validateAiDraftResponse({ ...response, draftId: 'other' }, state, 1, media).ok, false);
+  assert.equal(validateAiDraftResponse({ ...response, revision: 7 }, state, 1, media).ok, false);
+});
+
+test('HTTP save and confirm carry the same edited recipient, message and attachment IDs', async () => {
+  const state = createInitialEmailDraft({ workOrder: SAMPLE_ORDER, contractor: SAMPLE_CONTRACTOR,
+    attachments: [PHOTO_SMOKE], initialDraft: { draftId: 'draft', recipientEmail: 'changed@shop.invalid' } });
+  const calls: any[] = [];
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (_, options) => {
+      calls.push({ method: options?.method, body: JSON.parse(String(options?.body)) });
+      return Response.json(options?.method === 'PUT' ? { draftId: 'draft', revision: 2 } : {
+        deliveryState: 'sent', draftId: 'draft', sendRequestId: 'send', threadId: 'thread',
+        messageId: 'message', providerMessageId: 'provider', sentAt: '2026-12-29T18:00:00Z' });
+    };
+    const saved = await saveEmailDraftHttp('https://demo.invalid', state, 'save');
+    const preview = { workOrderId: state.workOrderId, contractorId: state.contractor.contractorId,
+      recipientEmail: state.recipientEmail, subject: state.subject, body: state.body,
+      attachmentMediaIds: [PHOTO_SMOKE.mediaId] };
+    await requestSendEmailHttp('https://demo.invalid', 'draft', {
+      ...preview, draftId: 'draft', confirmed: true, sendRequestId: 'send', revision: saved.revision });
+    assert.deepEqual(calls.map(c => c.method), ['PUT', 'POST']);
+    assert.deepEqual(calls[1].body.preview, preview);
+    for (const key of ['recipientEmail', 'subject', 'body', 'attachmentMediaIds']) {
+      assert.deepEqual(calls[1].body.preview[key], calls[0].body[key]);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

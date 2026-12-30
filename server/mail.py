@@ -137,6 +137,7 @@ SEND_DRAFT_FIELDS = {
     "sendRequestId",
     "revision",
     "confirmed",
+    "preview",
     "photoClarity",
 }
 
@@ -920,8 +921,8 @@ def _write_transaction(db: sqlite3.Connection):
         raise RuntimeError("Modify mail records on an idle SQLite connection")
     prior_fk = _row_val(db.execute("PRAGMA foreign_keys").fetchone(), 0)
     db.execute("PRAGMA foreign_keys = ON")
-    db.execute("BEGIN IMMEDIATE")
     try:
+        db.execute("BEGIN IMMEDIATE")
         yield
         db.execute("COMMIT")
     except BaseException:
@@ -1066,8 +1067,7 @@ def _load_work_order(
                 ],
             }
             return _validate_order_snapshot(loaded, work_order_id)
-        if order_snapshot is None:
-            raise MailError("Work order not found", status=404, field="workOrderId")
+        raise MailError("Work order not found", status=404, field="workOrderId")
     if order_snapshot is not None:
         return _validate_order_snapshot(order_snapshot, work_order_id)
     raise MailError("Work order not found", status=404, field="workOrderId")
@@ -1136,8 +1136,7 @@ def _load_contractor_snapshot(
                 "deletedAt": None,
                 "capturedAt": timestamp,
             }
-        if contractor_snapshot is None:
-            raise MailError("Contractor not found", status=404, field="contractorId")
+        raise MailError("Contractor not found", status=404, field="contractorId")
     if contractor_snapshot is not None:
         return _validate_contractor_snapshot(contractor_snapshot, contractor_id, timestamp)
     raise MailError("Contractor not found", status=404, field="contractorId")
@@ -1164,7 +1163,8 @@ def _build_reply_to_address(work_order_id: str, contractor_id: str, reply_domain
     domain = reply_domain.strip().lower()
     if not domain or not valid_email(f"reply@{domain}"):
         raise MailError("Invalid reply domain configuration", status=500)
-    token = sha256(f"{work_order_id}:{contractor_id}".encode("utf-8")).hexdigest()[:16]
+    # IDs may themselves contain colons. Encode the pair without ambiguity.
+    token = _canonical_hash([work_order_id, contractor_id])[:24]
     return f"reply+{token}@{domain}"
 
 
@@ -1309,8 +1309,12 @@ def _normalize_resolved_media(record: Mapping[str, Any], media_id: str) -> dict[
     digest = record.get("sha256")
     if digest is None and isinstance(data, (bytes, bytearray)):
         digest = sha256(data).hexdigest()
+    if record.get("mediaId", media_id) != media_id:
+        raise MailError("Media receipt ID mismatch", status=409, media_id=media_id)
+    if isinstance(data, (bytes, bytearray)) and (len(data) != size_bytes or sha256(data).hexdigest() != digest):
+        raise MailError("Media bytes differ from the verified receipt", status=409, media_id=media_id)
     normalized = {
-        "mediaId": str(record.get("mediaId") or media_id),
+        "mediaId": media_id,
         "contentType": content_type,
         "mediaKind": media_kind,
         "sizeBytes": int(size_bytes or 0),
@@ -1323,7 +1327,7 @@ def _normalize_resolved_media(record: Mapping[str, Any], media_id: str) -> dict[
         "room": str(record.get("room") or ""),
         "observationDate": record.get("observationDate"),
         "capturedAt": record.get("capturedAt"),
-        "verified": bool(record.get("verified", True)),
+        "verified": record.get("verified") is True,
         "itemIds": item_ids,
     }
     if "clarity" in record:
@@ -1384,7 +1388,7 @@ def _evaluate_photo_clarity(
     min_dimension: int,
 ) -> dict[str, Any]:
     media_id = record["mediaId"]
-    if media_id in photo_clarity:
+    if media_id in photo_clarity and not photo_clarity[media_id]["clear"]:
         entry = photo_clarity[media_id]
         return {"clear": bool(entry["clear"]), "reason": entry.get("reason") or ""}
     if record.get("clarity") == "unclear":
@@ -1979,8 +1983,8 @@ def start_draft(
             existing_draft = db.execute(
                 """
                 SELECT draft_id FROM mail_drafts
-                WHERE thread_id = ? AND status IN ('draft', 'uncertain', 'failed')
-                ORDER BY updated_at DESC, draft_id DESC
+                WHERE thread_id = ? AND status IN ('draft', 'sending', 'uncertain', 'failed')
+                ORDER BY status IN ('sending', 'uncertain') DESC, updated_at DESC, rowid DESC
                 LIMIT 1
                 """,
                 (thread_id,),
@@ -2327,6 +2331,13 @@ def replace_draft_photo(
             raise MailError("Replacement photo is not linked to this item", status=422, field="newMediaId", media_id=new_media_id, item_id=item_id)
 
         current_attachments = list(json.loads(_row_val(row, 13)))
+        if replace_media_id is not None:
+            old = _resolve_media(db, replace_media_id, load_bytes=False,
+                                 media_resolver=media_resolver, storage_root=storage_root)
+            if (replace_media_id not in current_attachments or old is None
+                    or item_id not in old["itemIds"] or old["owner"]["inspectionId"] != inspection_id):
+                raise MailError("The photo to replace is not attached to this item",
+                                status=422, field="replaceMediaId", item_id=item_id)
         next_attachments: list[str] = []
         replaced = False
         for existing_id in current_attachments:
@@ -2409,10 +2420,11 @@ def _validate_ai_draft_response(
     raw: Any,
     *,
     lines_by_id: Mapping[str, Mapping[str, Any]],
-    sent_media_ids: set[str],
+    media_by_item: Mapping[str, set[str]],
 ) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
         raise MailError("AI draft response was malformed. Edit manually or retry.", status=502)
+    sent_media_ids = set().union(*media_by_item.values())
     status = raw.get("status")
     if status == "retake_required":
         raw_retakes = raw.get("retakeRequests")
@@ -2428,9 +2440,9 @@ def _validate_ai_draft_response(
                 raise MailError("AI retake response referenced an unknown or duplicate item.", status=502)
             seen_items.add(item_id)
             media_id = entry.get("mediaId")
-            media_ids: list[str] = []
+            media_ids = sorted(media_by_item[item_id])
             if media_id is not None:
-                if not isinstance(media_id, str) or media_id not in sent_media_ids:
+                if not isinstance(media_id, str) or media_id not in media_by_item[item_id]:
                     raise MailError("AI retake response referenced an unattached photo.", status=502)
                 media_ids = [media_id]
             reason = _clean_inline_label(entry.get("reason"), field="reason", max_len=240)
@@ -2489,6 +2501,8 @@ def _validate_ai_draft_response(
         if media_id not in clean_used_media:
             clean_used_media.append(media_id)
 
+    if any(not ids.intersection(clean_used_media) for ids in media_by_item.values()):
+        raise MailError("AI draft omitted photo evidence for a repair item.", status=502)
     return {
         "status": "ready",
         "subject": subject,
@@ -2528,7 +2542,7 @@ def request_ai_draft(
     explicit = payload.get("explicitRequest", True)
     if explicit is not True:
         raise MailError("AI drafting requires an explicit online request", status=422, field="explicitRequest")
-    apply_to_draft = payload.get("applyToDraft", True)
+    apply_to_draft = payload.get("applyToDraft", False)
     if type(apply_to_draft) is not bool:
         raise MailError("applyToDraft must be a boolean", field="applyToDraft")
     include_image_data = payload.get("includeImageData", False)
@@ -2649,7 +2663,7 @@ def request_ai_draft(
     validated = _validate_ai_draft_response(
         raw_result,
         lines_by_id=lines_by_id,
-        sent_media_ids=set(ready_ids),
+        media_by_item={line["itemId"]: set(line["mediaIds"]) for line in scoped_evidence["lines"]},
     )
 
     if validated["status"] == "retake_required":
@@ -2658,6 +2672,8 @@ def request_ai_draft(
             latest_row = _fetch_draft_row(db, draft_id)
             if latest_row is None:
                 raise MailError("Email draft not found", status=404, field="draftId")
+            if _row_val(latest_row, 18) in ("sent", "sending", "uncertain"):
+                raise MailError("Cannot apply retake feedback after sending has started", status=409)
             if _row_val(latest_row, 19) != expected_revision:
                 raise MailError(
                     "Draft was edited while AI check was running; stale response discarded.",
@@ -2915,8 +2931,9 @@ def _commit_confirmed_send(
                         """,
                         (contractor_id, contractor_snapshot_json, timestamp, work_order_id),
                     )
+                    apartment_changed = False
                     if _table_exists(db, "apartment_workflow_state"):
-                        db.execute(
+                        apartment_changed = db.execute(
                             """
                             UPDATE apartment_workflow_state
                             SET stage = 'Awaiting estimate', updated_at = ?
@@ -2925,7 +2942,24 @@ def _commit_confirmed_send(
                               AND stage = 'Pending contractor contact'
                             """,
                             (timestamp, unit_id, work_order_id),
-                        )
+                        ).rowcount > 0
+                    # P6 and P7 fold order_changes, independently of the mail feed.
+                    if _table_exists(db, "order_changes"):
+                        changes = [("work_order", work_order_id, {
+                            "workOrderId": work_order_id, "unitId": unit_id,
+                            "revision": wo_row[1] + 1, "status": work_order_status,
+                            "contractorId": contractor_id, "threadId": thread_id,
+                        })]
+                        if apartment_changed:
+                            changes.append(("apartment_status", unit_id, {
+                                "unitId": unit_id, "openWorkOrderId": work_order_id, "stage": work_order_status,
+                            }))
+                        for kind, key, change in changes:
+                            db.execute("""
+                                INSERT INTO order_changes
+                                    (operation_id, entity_type, entity_id, unit_id, action, payload_json, created_at)
+                                VALUES (?, ?, ?, ?, 'upsert', ?, ?)
+                            """, (send_request_id, kind, key, unit_id, json.dumps(change), timestamp))
                     _append_change(
                         db,
                         operation_id=send_request_id,
@@ -3099,7 +3133,10 @@ def _validate_provider_send_result(result: Any, fallback_timestamp: str) -> tupl
             raise TransportTimeoutError("Mail provider returned an invalid providerThreadId")
         provider_thr_id = provider_thr_id.strip()
     raw_sent_at = result.get("sentAt")
-    sent_at = _normalize_timestamp(raw_sent_at) if raw_sent_at is not None else fallback_timestamp
+    try:
+        sent_at = _normalize_timestamp(raw_sent_at) if raw_sent_at is not None else fallback_timestamp
+    except MailError:
+        raise TransportTimeoutError("Mail provider returned an invalid delivery time") from None
     return provider_msg_id.strip(), provider_thr_id, sent_at
 
 
@@ -3133,6 +3170,8 @@ def send_draft(
     if transport is None:
         raise MailError("Mail transport is not configured.", status=503)
     _validate_payload_dict(payload, SEND_DRAFT_FIELDS)
+    if "preview" in payload and not isinstance(payload["preview"], Mapping):
+        raise MailError("Expected an email preview", field="preview")
     send_request_id = payload.get("sendRequestId")
     if not valid_id(send_request_id):
         raise MailError("Invalid sendRequestId", field="sendRequestId")
@@ -3155,6 +3194,7 @@ def send_draft(
             draft_id,
             send_request_id=send_request_id,
             expected_revision=expected_revision,
+            preview=payload.get("preview"),
             clarity_override=clarity_override,
             transport=transport,
             media_resolver=media_resolver,
@@ -3171,6 +3211,7 @@ def _send_draft_locked(
     *,
     send_request_id: str,
     expected_revision: int,
+    preview: Any,
     clarity_override: dict[str, dict[str, Any]],
     transport: MailTransport,
     media_resolver: Callable[[str, bool], Mapping[str, Any] | None] | None,
@@ -3198,6 +3239,18 @@ def _send_draft_locked(
     attachment_ids = json.loads(_row_val(row, 13))
     merged_clarity = {**json.loads(_row_val(row, 14)), **clarity_override}
 
+    if preview is not None:
+        if not isinstance(preview, Mapping) or (
+            preview.get("workOrderId") != work_order_id
+            or preview.get("contractorId") != row[6]
+            or _clean_email(preview.get("recipientEmail")) != recipient_email
+            or _clean_subject(preview.get("subject")) != subject
+            or _clean_body(preview.get("body")) != body
+            or preview.get("attachmentMediaIds") != attachment_ids
+        ):
+            raise MailError("Preview differs from the saved draft. Save changes and review again.",
+                            status=409, field="preview")
+
     cost_check = check_cost_estimate_request(subject, body)
     if not cost_check["present"]:
         raise MailError(
@@ -3206,6 +3259,17 @@ def _send_draft_locked(
             field="body",
             missing_cost_request=True,
         )
+
+    # Replaying an acknowledged send must not depend on the media still
+    # being available. A sent draft is immutable.
+    if row[18] == "sent":
+        previous = db.execute("""
+            SELECT receipt_json FROM mail_send_requests
+            WHERE draft_id = ? AND send_request_id = ? AND draft_revision = ? AND status = 'sent'
+        """, (draft_id, send_request_id, expected_revision)).fetchone()
+        if previous:
+            return json.loads(previous[0])
+        raise MailError("Email draft has already been sent", status=409)
 
     attachment_records = _validate_attached_media_ids(
         db,
@@ -3270,61 +3334,39 @@ def _send_draft_locked(
             (send_request_id,),
         ).fetchone()
         if existing_req is not None:
-            req_draft_id = _row_val(existing_req, 0)
-            req_hash = _row_val(existing_req, 2)
-            req_status = _row_val(existing_req, 3)
-            req_receipt_json = _row_val(existing_req, 4)
-            if req_draft_id != draft_id or req_hash != payload_hash:
-                raise MailError(
-                    "sendRequestId was already used with a different email payload",
-                    status=409,
-                    field="sendRequestId",
-                    send_request_id=send_request_id,
-                )
-            if req_status == "sent" and req_receipt_json:
-                return json.loads(req_receipt_json)
-            if req_status in ("uncertain", "pending"):
-                needs_reconcile = True
-            db.execute(
-                """
-                UPDATE mail_send_requests
-                SET attempts = attempts + 1, updated_at = ?
-                WHERE send_request_id = ?
-                """,
-                (timestamp, send_request_id),
-            )
-            db.execute(
-                "UPDATE mail_drafts SET status = 'sending', updated_at = ? WHERE draft_id = ?",
-                (timestamp, draft_id),
-            )
-        else:
-            latest_row = _fetch_draft_row(db, draft_id)
-            if latest_row is None:
-                raise MailError("Email draft not found", status=404, field="draftId")
-            current_status = _row_val(latest_row, 18)
-            current_revision = _row_val(latest_row, 19)
-            if current_status == "sent":
-                raise MailError("Email draft has already been sent", status=409)
-            unresolved = db.execute(
-                """
-                SELECT send_request_id FROM mail_send_requests
-                WHERE draft_id = ? AND status IN ('pending', 'uncertain')
-                LIMIT 1
-                """,
-                (draft_id,),
-            ).fetchone()
-            if unresolved is not None:
-                pending_id = _row_val(unresolved, 0)
-                raise MailError(
-                    "An earlier send attempt has an uncertain delivery status. Reconcile that sendRequestId before resending.",
-                    status=409,
-                    field="sendRequestId",
-                    delivery_state="uncertain",
-                    pending_send_request_id=pending_id,
-                )
-            if current_revision != expected_revision:
-                raise MailError("Email draft revision conflict", status=409, field="revision")
+            if existing_req[0] != draft_id or existing_req[1] != expected_revision or existing_req[2] != payload_hash:
+                raise MailError("sendRequestId was already used with a different email payload",
+                                status=409, field="sendRequestId", send_request_id=send_request_id)
+            if existing_req[3] == "sent" and existing_req[4]:
+                return json.loads(existing_req[4])
+            needs_reconcile = existing_req[3] in ("uncertain", "pending")
 
+        # Apply the same gates to retries. A previously rejected key must
+        # never reopen a delivered draft or supersede another pending send.
+        latest_row = _fetch_draft_row(db, draft_id)
+        if latest_row is None:
+            raise MailError("Email draft not found", status=404, field="draftId")
+        if latest_row[18] == "sent":
+            raise MailError("Email draft has already been sent", status=409)
+        if row[19] != expected_revision or latest_row[19] != expected_revision:
+            raise MailError("Email draft revision conflict", status=409, field="revision")
+        unresolved = db.execute("""
+            SELECT send_request_id FROM mail_send_requests
+            WHERE draft_id = ? AND send_request_id <> ? AND status IN ('pending', 'uncertain')
+            LIMIT 1
+        """, (draft_id, send_request_id)).fetchone()
+        if unresolved is not None:
+            raise MailError("Reconcile the earlier send attempt before resending.",
+                            status=409, field="sendRequestId", delivery_state="uncertain",
+                            pending_send_request_id=unresolved[0])
+        if not needs_reconcile and _table_exists(db, "contractors"):
+            _load_contractor_snapshot(db, row[6], timestamp=timestamp)
+        if existing_req is not None:
+            db.execute("""
+                UPDATE mail_send_requests SET status = 'pending', attempts = attempts + 1, updated_at = ?
+                WHERE send_request_id = ?
+            """, (timestamp, send_request_id))
+        else:
             db.execute(
                 """
                 INSERT INTO mail_send_requests (
@@ -3345,17 +3387,17 @@ def _send_draft_locked(
                     timestamp,
                 ),
             )
-            db.execute(
-                "UPDATE mail_drafts SET status = 'sending', last_error = NULL, updated_at = ? WHERE draft_id = ?",
-                (timestamp, draft_id),
-            )
+        db.execute(
+            "UPDATE mail_drafts SET status = 'sending', last_error = NULL, updated_at = ? WHERE draft_id = ?",
+            (timestamp, draft_id),
+        )
 
     # Phase 2: External provider reconcile and/or send (strictly outside SQLite write lock).
     should_send = True
     if needs_reconcile:
         try:
             recon = transport.reconcile(send_request_id)
-        except (TransportTimeoutError, TimeoutError) as exc:
+        except (TransportTimeoutError, OSError) as exc:
             err = str(exc) or "Provider reconciliation timed out; delivery status remains uncertain."
             _mark_send_uncertain_or_failed(
                 db,
@@ -3447,6 +3489,18 @@ def _send_draft_locked(
             )
 
     if should_send:
+        if needs_reconcile and _table_exists(db, "contractors"):
+            # A past acceptance may still be recorded after removal, but
+            # provider-confirmed non-delivery must not trigger new contact.
+            try:
+                _load_contractor_snapshot(db, row[6], timestamp=timestamp)
+            except MailError as exc:
+                _mark_send_uncertain_or_failed(
+                    db, send_request_id=send_request_id, draft_id=draft_id,
+                    thread_id=thread_id, unit_id=unit_id, new_status="failed",
+                    error_message=str(exc), timestamp=timestamp,
+                )
+                raise MailError(str(exc), status=exc.status, delivery_state="failed") from None
         envelope = {
             "sendRequestId": send_request_id,
             "draftId": draft_id,
@@ -3463,7 +3517,7 @@ def _send_draft_locked(
         try:
             send_result = transport.send(envelope)
             prov_msg_id, prov_thr_id, sent_at = _validate_provider_send_result(send_result, timestamp)
-        except (TransportTimeoutError, TimeoutError) as exc:
+        except (TransportTimeoutError, OSError) as exc:
             err = str(exc) or "Email transmission timed out; delivery is uncertain."
             _mark_send_uncertain_or_failed(
                 db,
@@ -3570,6 +3624,8 @@ def _reconcile_send_locked(
         raise MailError("Send request not found for this draft", status=404, field="sendRequestId")
     if _row_val(req_row, 2) == "sent" and _row_val(req_row, 4):
         return json.loads(_row_val(req_row, 4))
+    if req_row[2] == "failed":
+        raise MailError("This attempt has already failed. Refresh the draft before retrying.", status=409)
     stored_attachments_meta = json.loads(_row_val(req_row, 3) or "[]")
 
     row = _fetch_draft_row(db, draft_id)
@@ -3580,7 +3636,7 @@ def _reconcile_send_locked(
 
     try:
         recon = transport.reconcile(send_request_id)
-    except (TransportTimeoutError, TimeoutError, MailTransportError) as exc:
+    except (OSError, MailTransportError) as exc:
         err = str(exc) or "Provider reconciliation timed out."
         _mark_send_uncertain_or_failed(
             db,
