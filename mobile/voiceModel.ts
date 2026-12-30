@@ -1,4 +1,7 @@
 import type { Item, Unit } from './data';
+import { sha256Hex } from './storage';
+
+export { sha256Hex };
 
 // Safe user-facing error. Platform exceptions can contain local filesystem paths.
 export class VoiceError extends Error {
@@ -164,7 +167,9 @@ export type RoomAIState = {
   inspectionId: string;
   ratingSuggestions: Record<string, StoredRatingSuggestion>;
   repairSuggestions: Record<string, RoomRepairSuggestion>;
+  repairBasis: Record<string, ItemSnapshot>;
   unresolved: Record<string, RetakePrompt>;
+  unresolvedRepairs: Record<string, RetakePrompt>;
   noRepairItemIds: string[];
 };
 
@@ -221,6 +226,72 @@ export type VoiceReceipt = {
 };
 
 export type VoiceStorageAdapter = Pick<Storage, 'getItem' | 'setItem'>;
+
+// Expo SDK 54 exposes recorder instances on the optional ExpoAudio module.
+// The app can still attach a file when the native build omits that module.
+export type NativeVoiceModule = {
+  requestRecordingPermissionsAsync(): Promise<{ granted: boolean }>;
+  setAudioModeAsync(mode: { allowsRecording: boolean; playsInSilentMode: boolean }): Promise<void>;
+  AudioRecorder: new (options: Record<string, string | number>) => {
+    prepareToRecordAsync(): Promise<void>;
+    record(): void;
+    stop(): Promise<void>;
+    uri: string | null;
+    release(): void;
+  };
+};
+
+export async function startNativeVoice(
+  audio: NativeVoiceModule | null,
+  ios: boolean,
+  readFile: (uri: string) => Promise<ArrayBuffer>,
+) {
+  if (!audio?.AudioRecorder || !audio.requestRecordingPermissionsAsync) {
+    throw new VoiceError('Voice recorder unavailable. Attach an audio file or enter ratings manually.');
+  }
+  if (!(await audio.requestRecordingPermissionsAsync()).granted) {
+    throw new VoiceError('Microphone permission denied. Attach an audio file or enter ratings manually.');
+  }
+  const recorder = new audio.AudioRecorder({
+    extension: '.m4a', sampleRate: 44100, numberOfChannels: 1, bitRate: 64000,
+    ...(ios ? { outputFormat: 'aac ', audioQuality: 127 } : { outputFormat: 'mpeg4', audioEncoder: 'aac' }),
+  });
+  const release = async () => {
+    recorder.release();
+    if (ios) {
+      await audio.setAudioModeAsync({ allowsRecording: false, playsInSilentMode: false }).catch(() => {});
+    }
+  };
+  try {
+    if (ios) await audio.setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+    await recorder.prepareToRecordAsync();
+    recorder.record();
+  } catch (error) {
+    await release();
+    throw error;
+  }
+  const started = Date.now();
+  return {
+    async stop() {
+      try {
+        await recorder.stop();
+        if (!recorder.uri) throw new VoiceError('Recording stopped without audio.');
+        const durationMs = Date.now() - started;
+        const bytes = await readFile(recorder.uri);
+        return { bytes, durationMs, capturedAt: new Date(started).toISOString() };
+      } finally {
+        await release();
+      }
+    },
+    async cancel() {
+      try {
+        await recorder.stop();
+      } finally {
+        await release();
+      }
+    },
+  };
+}
 
 const URI_PREFIXES = [
   'file:', 'http:', 'https:', 'content:', 'data:', 'blob:', 'javascript:', 'mailto:', 'tel:',
@@ -393,15 +464,20 @@ export function voiceTarget(
   };
 }
 
+function belongsToDraft(media: PhotoRef | VoiceClip, draft: VoiceDraft) {
+  return media.kind === draft.kind && media.owner.unitId === draft.unitId &&
+    media.owner.inspectionId === draft.inspectionId && isOpaqueId(media.mediaId);
+}
+
 export function voicesForRoom(draft: VoiceDraft, room: string): VoiceClip[] {
   return (draft.voices ?? []).filter(
-    clip => clip.room === room && clip.owner.inspectionId === draft.inspectionId,
+    clip => clip.room === room && belongsToDraft(clip, draft),
   );
 }
 
 export function photosForRoom(draft: VoiceDraft, room: string): PhotoRef[] {
   return (draft.photos ?? []).filter(
-    photo => photo.room === room && photo.owner.inspectionId === draft.inspectionId,
+    photo => photo.room === room && belongsToDraft(photo, draft),
   );
 }
 
@@ -500,35 +576,6 @@ export function updateVoiceUpload(draft: VoiceDraft, updated: VoiceClip): VoiceD
   if (!sameOwner(existing.owner, updated.owner)) return draft;
   const voices = (draft.voices ?? []).map(v => (v.mediaId === updated.mediaId ? updated : v));
   return { ...draft, voices };
-}
-
-export async function sha256Hex(bytes: ArrayBuffer): Promise<string | null> {
-  if (globalThis.crypto?.subtle) {
-    const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
-    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-  }
-  // Fallback for Node test environments where subtle may be behind node:crypto
-  try {
-    const nodeCrypto = require('node:crypto') as typeof import('node:crypto');
-    return nodeCrypto.createHash('sha256').update(new Uint8Array(bytes)).digest('hex');
-  } catch {
-    // Optional native ExpoCrypto module on native builds
-    try {
-      const { requireOptionalNativeModule } = require('expo') as {
-        requireOptionalNativeModule: <T>(name: string) => T | null;
-      };
-      const expoCrypto = requireOptionalNativeModule<{
-        digest(alg: string, data: Uint8Array): Promise<ArrayBuffer>;
-      }>('ExpoCrypto');
-      if (expoCrypto) {
-        const digest = await expoCrypto.digest('SHA-256', new Uint8Array(bytes));
-        return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-      }
-    } catch {
-      return null;
-    }
-    return null;
-  }
 }
 
 function isWebPlatform(): boolean {
@@ -641,9 +688,6 @@ export async function prepareVoiceUpload(clip: VoiceClip, bytes: ArrayBuffer): P
     throw new VoiceError('Local voice clip changed. Record or attach it again before uploading.');
   }
   const digest = await sha256Hex(bytes);
-  if (!digest) {
-    throw new VoiceError('Audio verification is unavailable in this build. Keep the local copy and retry later.');
-  }
   if (clip.checksum && clip.checksum !== digest) {
     throw new VoiceError('Local voice clip checksum changed. Record or attach it again.');
   }
@@ -680,7 +724,7 @@ export function verifyVoiceReceipt(clip: VoiceClip, receipt: VoiceReceipt): Voic
     receipt.room !== clip.room ||
     receipt.observationDate !== clip.observationDate ||
     !Array.isArray(receipt.itemIds) ||
-    !clip.itemIds.every(id => receipt.itemIds.includes(id)) ||
+    !sameIdList(clip.itemIds, receipt.itemIds) ||
     receipt.contentType !== clip.contentType ||
     receipt.sizeBytes !== clip.sizeBytes ||
     !clip.checksum ||
@@ -763,7 +807,9 @@ export function emptyRoomAIState(inspectionId: string): RoomAIState {
     inspectionId,
     ratingSuggestions: {},
     repairSuggestions: {},
+    repairBasis: {},
     unresolved: {},
+    unresolvedRepairs: {},
     noRepairItemIds: [],
   };
 }
@@ -796,6 +842,8 @@ export function loadRoomAIState(inspectionId: string, storage?: VoiceStorageAdap
       repairSuggestions: parsed.repairSuggestions && typeof parsed.repairSuggestions === 'object'
         ? parsed.repairSuggestions
         : {},
+      repairBasis: parsed.repairBasis ?? {},
+      unresolvedRepairs: parsed.unresolvedRepairs ?? {},
       unresolved: parsed.unresolved && typeof parsed.unresolved === 'object'
         ? parsed.unresolved
         : {},
@@ -847,14 +895,16 @@ export function collectRoomEvidenceSummary(draft: VoiceDraft, room: string, scop
 
 // Keep local media metadata (`photos`, `voices`) out of B1 payloads and only include verified opaque mediaIds.
 export function verifiedMediaIdsForObservation(draft: VoiceDraft, itemId: string): string[] {
+  const room = draft.items.find(item => item.itemId === itemId)?.room;
+  if (!room) return [];
   const verified = new Set<string>();
-  for (const p of draft.photos ?? []) {
-    if (p.upload === 'verified' && p.owner.inspectionId === draft.inspectionId && p.itemId === itemId) {
+  for (const p of photosForRoom(draft, room)) {
+    if (p.upload === 'verified' && p.itemId === itemId) {
       verified.add(p.mediaId);
     }
   }
-  for (const v of draft.voices ?? []) {
-    if (v.upload === 'verified' && v.owner.inspectionId === draft.inspectionId && v.itemIds.includes(itemId)) {
+  for (const v of voicesForRoom(draft, room)) {
+    if (v.upload === 'verified' && v.itemIds.includes(itemId)) {
       verified.add(v.mediaId);
     }
   }
@@ -883,7 +933,7 @@ export function buildRoomAIRequest(
   if (options && !options.online) {
     throw new VoiceError('Room AI is unavailable offline. Continue entering ratings manually.');
   }
-  if (draft.skippedAI && (purpose === 'rating' || draft.step === 'capture')) {
+  if (draft.skippedAI) {
     throw new VoiceError('Room AI was skipped for this inspection. Enter ratings manually.');
   }
   if (!Number.isInteger(revision) || revision < 1) {
@@ -894,7 +944,7 @@ export function buildRoomAIRequest(
     throw new VoiceError('No checklist items found for this room.');
   }
   const roomIdSet = new Set(roomItems.map(i => i.itemId));
-  const targetItemIds = options?.onlyItemIds?.length
+  const targetItemIds = options?.onlyItemIds
     ? [...new Set(options.onlyItemIds)].filter(id => roomIdSet.has(id))
     : roomItems.map(i => i.itemId);
   if (!targetItemIds.length) {
@@ -1042,13 +1092,14 @@ export function reconcileRoomAIResponse(
   raw: RoomAIResponse,
 ): ReconcileOutcome {
   if (
+    currentDraft.skippedAI ||
     currentDraft.unitId !== context.unitId ||
     currentDraft.inspectionId !== context.inspectionId ||
     state.inspectionId !== currentDraft.inspectionId
   ) {
     return {
       accepted: false,
-      reason: 'Ignored delayed Room AI response from another apartment.',
+      reason: 'Ignored a Room AI response after skipping or switching inspections.',
       state,
       acceptedCount: 0,
       droppedCount: raw.suggestions?.length ?? 0,
@@ -1078,24 +1129,10 @@ export function reconcileRoomAIResponse(
   const requestedSet = new Set(context.requestedItemIds);
   const allowedEvidenceSet = new Set(context.requestedEvidenceIds);
 
-  const attachedEvidenceForItem = (itemId: string): Set<string> => {
-    const ids = new Set<string>();
-    for (const p of currentDraft.photos ?? []) {
-      if (p.upload === 'verified' && p.owner.inspectionId === currentDraft.inspectionId && p.itemId === itemId) {
-        ids.add(p.mediaId);
-      }
-    }
-    for (const v of currentDraft.voices ?? []) {
-      if (v.upload === 'verified' && v.owner.inspectionId === currentDraft.inspectionId && v.itemIds.includes(itemId)) {
-        ids.add(v.mediaId);
-      }
-    }
-    return ids;
-  };
-
   const nextRatings = { ...state.ratingSuggestions };
   const nextRepairs = { ...state.repairSuggestions };
-  const nextUnresolved = { ...state.unresolved };
+  const nextBasis = { ...state.repairBasis };
+  const nextUnresolved = { ...(context.purpose === 'repair' ? state.unresolvedRepairs : state.unresolved) };
   const noRepairSet = new Set(state.noRepairItemIds);
 
   let acceptedCount = 0;
@@ -1121,13 +1158,14 @@ export function reconcileRoomAIResponse(
     const itemId = rawSug.itemId;
     const item = itemById.get(itemId);
     const obs = obsById.get(itemId);
-    const itemEvidenceSet = attachedEvidenceForItem(itemId);
+    const itemEvidenceSet = new Set(verifiedMediaIdsForObservation(currentDraft, itemId));
     if (
       !isOpaqueId(itemId) ||
       !requestedSet.has(itemId) ||
       !item ||
       !obs ||
       rawSug.room !== item.room ||
+      rawSug.purpose !== context.purpose ||
       rawSug.revision !== currentRevision ||
       rawSug.stale === true ||
       rawSug.uncertainty !== false ||
@@ -1137,6 +1175,7 @@ export function reconcileRoomAIResponse(
       !rawSug.observation.trim() ||
       !Array.isArray(rawSug.evidenceIds) ||
       !rawSug.evidenceIds.length ||
+      new Set(rawSug.evidenceIds).size !== rawSug.evidenceIds.length ||
       !rawSug.evidenceIds.every(eid => isOpaqueId(eid) && allowedEvidenceSet.has(eid) && itemEvidenceSet.has(eid))
     ) {
       droppedCount++;
@@ -1193,6 +1232,7 @@ export function reconcileRoomAIResponse(
         stale: false,
       };
       nextRepairs[itemId] = verifiedRepair;
+      nextBasis[itemId] = context.itemSnapshots[itemId];
       noRepairSet.delete(itemId);
       delete nextUnresolved[itemId];
       acceptedCount++;
@@ -1204,6 +1244,7 @@ export function reconcileRoomAIResponse(
       if (requestedSet.has(id) && !isEditedMidFlight(id)) {
         noRepairSet.add(id);
         delete nextRepairs[id];
+        delete nextBasis[id];
         delete nextUnresolved[id];
       }
     }
@@ -1218,6 +1259,15 @@ export function reconcileRoomAIResponse(
       entry.retakeKind === 'photo' || entry.retakeKind === 'voice' || entry.retakeKind === 'photo_or_voice'
         ? entry.retakeKind
         : 'photo_or_voice';
+    // A retake supersedes any previous decision for this purpose only.
+    if (context.purpose === 'repair') {
+      delete nextRepairs[entry.itemId];
+      delete nextBasis[entry.itemId];
+      noRepairSet.delete(entry.itemId);
+    } else if (nextRatings[entry.itemId]) {
+      const old = nextRatings[entry.itemId];
+      nextRatings[entry.itemId] = { ...old, suggestion: { ...old.suggestion, stale: true } };
+    }
     nextUnresolved[entry.itemId] = {
       itemId: entry.itemId,
       room: item.room,
@@ -1237,7 +1287,9 @@ export function reconcileRoomAIResponse(
       inspectionId: currentDraft.inspectionId,
       ratingSuggestions: nextRatings,
       repairSuggestions: nextRepairs,
-      unresolved: nextUnresolved,
+      repairBasis: nextBasis,
+      unresolved: context.purpose === 'rating' ? nextUnresolved : state.unresolved,
+      unresolvedRepairs: context.purpose === 'repair' ? nextUnresolved : state.unresolvedRepairs,
       noRepairItemIds: [...noRepairSet],
     },
     acceptedCount,
@@ -1255,7 +1307,9 @@ export function applyRatingSuggestion(
 ): { draft: VoiceDraft; state: RoomAIState } {
   const stored = state.ratingSuggestions[itemId];
   const index = draft.observations.findIndex(o => o.itemId === itemId);
-  if (!stored || index < 0) {
+  if (draft.skippedAI || state.inspectionId !== draft.inspectionId || !stored || index < 0 ||
+      stored.suggestion.itemId !== itemId ||
+      !stored.suggestion.evidenceIds.every(id => verifiedMediaIdsForObservation(draft, itemId).includes(id))) {
     throw new VoiceError('No rating suggestion is available for this item.');
   }
   const current = draft.observations[index];
@@ -1309,11 +1363,19 @@ export function repairSuggestionsForP1(
   draft: VoiceDraft,
   currentRevision: number,
 ): RoomRepairSuggestion[] {
+  if (draft.skippedAI || state.inspectionId !== draft.inspectionId) return [];
   const out: RoomRepairSuggestion[] = [];
+  const observations = new Map(draft.observations.map(row => [row.itemId, row]));
   for (const item of draft.items) {
     const sug = state.repairSuggestions[item.itemId];
     if (!sug) continue;
     if (sug.revision !== currentRevision || sug.stale || sug.room !== item.room) continue;
+    const basis = state.repairBasis[item.itemId];
+    const obs = observations.get(item.itemId);
+    if (!basis || !obs || obs.state !== basis.state || obs.rating !== basis.rating ||
+        obs.note !== basis.note || !sameIdList(obs.mediaIds, basis.mediaIds)) continue;
+    const verified = verifiedMediaIdsForObservation(draft, item.itemId);
+    if (!sug.evidenceIds.every(id => verified.includes(id))) continue;
     out.push(sug);
   }
   return out;

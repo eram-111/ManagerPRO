@@ -988,23 +988,20 @@ def _modality_claims_valid(source: str, observation: str, reason: str) -> bool:
 def _functional_photo_only_blocked(
     item: Mapping[str, Any],
     source: str,
-    purpose: str,
-    value: Any,
     observation: str,
     reason: str,
 ) -> bool:
     if source != "photo" or not _is_operational_item(item):
         return False
-    combined = f"{observation} {reason}"
-    if _VISIBLE_DEFECT_RE.search(combined):
-        return False
-    if _OPERATIONAL_CLAIM_RE.search(combined):
+    # An exterior view can establish a visible defect. It cannot establish
+    # operation, even when the same sentence also mentions damage.
+    if _OPERATIONAL_CLAIM_RE.search(f"{observation} {reason}"):
         return True
-    if purpose == "rating" and value in (3, 4, 5):
-        return True
-    if purpose == "repair" and value is None:
-        return True
-    return False
+    for defect in _VISIBLE_DEFECT_RE.finditer(observation):
+        prefix = observation[:defect.start()]
+        if not re.search(r"\b(?:no|not|without|neither)\b[^.;!?]*$", prefix, re.IGNORECASE):
+            return False
+    return True
 
 
 def _index_output(output: Any, revision: int, requested_ids: set[str]) -> dict[str, dict[str, Any]]:
@@ -1097,7 +1094,7 @@ def _validate_and_build_result(
         return "unresolved", _retake_entry(item, code="unsupported")
 
     # Check explicit rejection flags before trusting value/confidence
-    for flag in ("contradiction", "poorVisibility", "ambiguousSpeech", "functionalUnverified"):
+    for flag in ("roomMismatch", "contradiction", "poorVisibility", "ambiguousSpeech", "functionalUnverified"):
         flag_val = result.get(flag)
         if flag_val is not None and type(flag_val) is not bool:
             return "unresolved", _retake_entry(item, code="unsupported")
@@ -1123,7 +1120,7 @@ def _validate_and_build_result(
         and len(set(eids)) == len(eids)
     )
 
-    if uncertain or forced_abstain:
+    if uncertain or forced_abstain or result.get("uncertaintyReason"):
         code, retake_kind = _infer_abstention_code(result)
         safe_custom = (
             reason
@@ -1153,7 +1150,7 @@ def _validate_and_build_result(
         if type(confidence) not in (int, float) or not (confidence == confidence) or abs(confidence) == float("inf"):
             return "unresolved", _retake_entry(item, code="unsupported")
 
-    if _functional_photo_only_blocked(item, source, purpose, value, observation, reason):
+    if _functional_photo_only_blocked(item, source, observation, reason):
         return "unresolved", _retake_entry(item, code="functional_unverified", retake_kind="voice")
 
     if purpose == "rating":

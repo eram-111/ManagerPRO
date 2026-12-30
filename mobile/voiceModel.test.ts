@@ -29,6 +29,7 @@ import {
   requestRoomAISuggestions,
   saveRoomAIState,
   sha256Hex,
+  startNativeVoice,
   updateVoiceUpload,
   verifiedMediaIdsForObservation,
   verifyVoiceReceipt,
@@ -145,6 +146,36 @@ function memoryStorage() {
   };
 }
 
+test('Expo recorder requests permission, prepares AAC, and releases on stop, cancel and failure', async () => {
+  const events: string[] = [];
+  const audio = {
+    requestRecordingPermissionsAsync: async () => ({ granted: true }),
+    setAudioModeAsync: async (mode: { allowsRecording: boolean }) => { events.push('mode:' + mode.allowsRecording); },
+    AudioRecorder: class {
+      uri = 'local-audio';
+      constructor(options: Record<string, string | number>) { events.push(String(options.outputFormat)); }
+      async prepareToRecordAsync() { events.push('prepare'); }
+      record() { events.push('record'); }
+      async stop() { events.push('stop'); }
+      release() { events.push('release'); }
+    },
+  };
+  const bytes = fakeWav();
+  const read = async (uri: string) => { assert.equal(uri, 'local-audio'); return bytes; };
+  const ios = await startNativeVoice(audio, true, read);
+  assert.equal((await ios.stop()).bytes, bytes);
+  assert.deepEqual(events.splice(0), ['aac ', 'mode:true', 'prepare', 'record', 'stop', 'release', 'mode:false']);
+  const android = await startNativeVoice(audio, false, read);
+  await android.cancel();
+  assert.deepEqual(events.splice(0), ['mpeg4', 'prepare', 'record', 'stop', 'release']);
+  const broken = await startNativeVoice(audio, false, async () => { throw new Error('Unreadable'); });
+  await assert.rejects(broken.stop());
+  assert.equal(events.at(-1), 'release');
+  audio.requestRecordingPermissionsAsync = async () => ({ granted: false });
+  await assert.rejects(startNativeVoice(audio, false, read), /permission denied/);
+  await assert.rejects(startNativeVoice(null, true, read), /recorder unavailable/);
+});
+
 test('audio container validation matches B4 formats and rejects spoofed or oversized files', () => {
   assert.equal(audioType(fakeWav()), 'audio/wav');
   assert.equal(audioType(fakeWebm()), 'audio/webm');
@@ -214,6 +245,7 @@ test('voice target, local attachment, replacement, upload headers, and B4 receip
   };
   const verifiedClip = verifyVoiceReceipt(pending, receipt);
   assert.equal(verifiedClip.upload, 'verified');
+  assert.throws(() => verifyVoiceReceipt(pending, { ...receipt, itemIds: ['1', '2', '3', '4'] }), VoiceError);
 
   // Tampered checksum receipt is rejected
   assert.throws(() => verifyVoiceReceipt(pending, { ...receipt, sha256: '0'.repeat(64) }), VoiceError);
@@ -240,6 +272,8 @@ test('offline and Skip AI block Room AI while preserving local voice capture and
   const skippedDraft: VoiceDraft = { ...draft, skippedAI: true };
   assert.throws(() => buildRoomAIRequest(skippedDraft, 'Entrance', 'rating', 1, { online: true }), VoiceError);
   assert.throws(() => buildRoomAIRequest(skippedDraft, 'Entrance', 'repair', 1, { online: true }), VoiceError);
+  assert.throws(() => buildRoomAIRequest({ ...skippedDraft, step: 'review' }, 'Entrance', 'repair', 1), VoiceError);
+  assert.throws(() => buildRoomAIRequest(draft, 'Entrance', 'rating', 1, { online: true, onlyItemIds: [] }), VoiceError);
 
   // Local voice clip capture still works while offline or after Skip AI
   const target = voiceTarget(unit, skippedDraft, 'Entrance', ['3']);
@@ -356,6 +390,30 @@ test('combined photo+voice scoping, targeted resubmission, and P1 repair suggest
   assert.equal(p1List.length, 1);
   assert.equal(p1List[0].action, 'replace');
   assert.deepEqual(p1List[0].evidenceIds, ['photo-alarm-1', 'voice-ent-1']);
+  const store = memoryStorage();
+  saveRoomAIState(reconciled.state, store);
+  const saved = loadRoomAIState(draft.inspectionId, store);
+  assert.deepEqual(Object.keys(saved.unresolvedRepairs), ['2']);
+  assert.deepEqual(Object.keys(saved.unresolved), []);
+  assert.deepEqual(repairSuggestionsForP1(saved, draft, 2), p1List);
+  const changed = { ...draft, observations: draft.observations.map(obs =>
+    obs.itemId === '3' ? { ...obs, note: 'Manager checked again' } : obs) };
+  assert.deepEqual(repairSuggestionsForP1(saved, changed, 2), []);
+  assert.deepEqual(repairSuggestionsForP1(saved, { ...draft, photos: [] }, 2), []);
+  assert.deepEqual(repairSuggestionsForP1(saved, { ...draft, skippedAI: true }, 2), []);
+
+  // A new abstention invalidates an older repair even at the same saved revision.
+  const retake = { ...response.unresolved[0], itemId: '3', name: 'Smoke alarm' };
+  const uncertain = reconcileRoomAIResponse(saved, context, draft, 2, {
+    ...response, suggestions: [], unresolvedItemIds: ['3'], unresolved: [retake],
+  });
+  assert.deepEqual(repairSuggestionsForP1(uncertain.state, draft, 2), []);
+  const rating = buildRoomAIRequest(draft, 'Entrance', 'rating', 2);
+  const ratings = reconcileRoomAIResponse(uncertain.state, rating.context, draft, 2, {
+    ...response, purpose: 'rating', suggestions: [], unresolvedItemIds: ['3'], unresolved: [retake],
+  });
+  assert.deepEqual(Object.keys(ratings.state.unresolved), ['3']);
+  assert.deepEqual(Object.keys(ratings.state.unresolvedRepairs), ['2', '3']);
 });
 
 test('delayed Room AI response rejected after switching units with same number or editing manually', () => {
@@ -419,6 +477,19 @@ test('delayed Room AI response rejected after switching units with same number o
     emptyRoomAIState(oakDraft.inspectionId), context, oakDraft, 3, delayedResponse,
   );
   assert.equal(staleRevOutcome.accepted, false);
+  const skipped = reconcileRoomAIResponse(
+    emptyRoomAIState(oakDraft.inspectionId), context, { ...oakDraft, skippedAI: true }, 2, delayedResponse,
+  );
+  assert.equal(skipped.accepted, false);
+  const received = reconcileRoomAIResponse(emptyRoomAIState(oakDraft.inspectionId), context, oakDraft, 2, delayedResponse);
+  assert.throws(() => applyRatingSuggestion(cedarDraft, received.state, '2', 2), VoiceError);
+  const retake = reconcileRoomAIResponse(received.state, context, oakDraft, 2, {
+    ...delayedResponse, suggestions: [], unresolvedItemIds: ['2'], unresolved: [{
+      itemId: '2', room: 'Entrance', name: 'Walls', code: 'poor_visibility', retakeKind: 'photo',
+      prompt: 'Take a clearer photo.',
+    }],
+  });
+  assert.throws(() => applyRatingSuggestion(oakDraft, retake.state, '2', 2), VoiceError);
 });
 
 test('explicit Use rating preserves D2 uninspected history, tracks overrides/staleness, and persists separately', () => {

@@ -468,6 +468,30 @@ class RoomAITests(unittest.TestCase):
         self.assertEqual(repair_result["unresolvedItemIds"], ["12"])
         self.assertEqual(repair_result["unresolved"][0]["code"], "functional_unverified")
 
+    def test_photo_of_appliance_needs_visible_damage_and_cannot_prove_operation(self):
+        self.add_photo("front", "Kitchen", ["12"])
+        for purpose, value, observation, extra in (
+            ("rating", 1, "The dishwasher door is closed.", {}),
+            ("repair", "replace", "The dishwasher door is closed.", {}),
+            ("rating", 5, "There are no missing handles.", {}),
+            ("rating", 4, "The handle is broken but the machine runs.", {}),
+            ("rating", 2, "The door is cracked.", {"roomMismatch": "false"}),
+            ("repair", "repair", "The door is cracked.", {"uncertaintyReason": "poor_visibility"}),
+        ):
+            with self.subTest(observation=observation, value=value):
+                provider = FakeProvider(lambda b: {"revision": 2, "items": [{
+                    "itemId": "12", "room": "Kitchen", "evidenceIds": ["front"],
+                    "observation": observation, "reason": "Exterior panel shown in photo.",
+                    "uncertain": False, "value": value, **extra,
+                }]})
+                result = suggest_from_room_media(
+                    self.draft["inspectionId"],
+                    {"purpose": purpose, "revision": 2, "itemIds": ["12"], "evidenceIds": ["front"]},
+                    load_snapshot=self.load_snapshot, load_media=self.load_media, provider=provider,
+                )
+                self.assertEqual(result["suggestions"], [])
+                self.assertEqual(result["resubmitItemIds"], ["12"])
+
     def test_guardrails_reject_contradiction_room_mismatch_zero_rating_confidence_blame_and_modality_hallucination(self):
         self.draft = make_b1_draft(
             items=[

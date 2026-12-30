@@ -6,6 +6,7 @@ import Feather from '@expo/vector-icons/Feather';
 import { ink, line, muted, teal, ui } from './theme';
 import {
   InFlightRoomAIContext,
+  NativeVoiceModule,
   RetakePrompt,
   RoomAIPurpose,
   RoomAIState,
@@ -34,6 +35,7 @@ import {
   repairSuggestionsForP1,
   requestRoomAISuggestions,
   saveRoomAIState,
+  startNativeVoice,
   storeVoiceBytes,
   updateVoiceUpload,
   uploadVoiceClip,
@@ -78,10 +80,14 @@ export type VoiceProps = {
   storage?: VoiceStorageAdapter;
 };
 
-type NativeAudioRecorder = {
-  requestPermissionsAsync?: () => Promise<{ granted: boolean }>;
-  startRecordingAsync?: () => Promise<void>;
-  stopRecordingAsync?: () => Promise<{ uri: string; durationMillis?: number } | null>;
+type NativePlayback = {
+  AudioPlayer: new (source: { uri: string }, interval: number, keepSession: boolean) => {
+    play(): void;
+    remove(): void;
+    addListener(name: 'playbackStatusUpdate', handler: (status: { didJustFinish: boolean }) => void): {
+      remove(): void;
+    };
+  };
 };
 
 const CODE_BADGES: Record<string, string> = {
@@ -156,17 +162,23 @@ function defaultRecorder(): VoiceRecorderAdapter {
             'Microphone permission denied. Attach an audio file or enter ratings manually.',
           );
         }
+        const stopTracks = () => stream.getTracks().forEach(t => t.stop());
+        const chunks: Blob[] = [];
+        const startedAt = Date.now();
         const preferred = ['audio/webm', 'audio/ogg', 'audio/mp4'].find(t =>
           typeof RecorderCtor.isTypeSupported === 'function' ? RecorderCtor.isTypeSupported(t) : false,
         );
-        const recorder = preferred ? new RecorderCtor(stream, { mimeType: preferred }) : new RecorderCtor(stream);
-        const chunks: Blob[] = [];
-        const startedAt = Date.now();
-        recorder.ondataavailable = event => {
-          if (event.data && event.data.size > 0) chunks.push(event.data);
-        };
-        recorder.start();
-        const stopTracks = () => stream.getTracks().forEach(t => t.stop());
+        let recorder: MediaRecorder;
+        try {
+          recorder = preferred ? new RecorderCtor(stream, { mimeType: preferred }) : new RecorderCtor(stream);
+          recorder.ondataavailable = event => {
+            if (event.data && event.data.size > 0) chunks.push(event.data);
+          };
+          recorder.start();
+        } catch (error) {
+          stopTracks();
+          throw error;
+        }
 
         return {
           stop: () => new Promise<RecordedAudio>((resolve, reject) => {
@@ -200,42 +212,11 @@ function defaultRecorder(): VoiceRecorderAdapter {
         };
       }
 
-      const nativeMod = requireOptionalNativeModule<NativeAudioRecorder>('ExpoAudio');
-      if (!nativeMod?.startRecordingAsync || !nativeMod?.stopRecordingAsync) {
-        throw new VoiceError(
-          'Voice recorder is unavailable in this build. Attach an audio file or enter ratings manually.',
-        );
-      }
-      if (nativeMod.requestPermissionsAsync) {
-        const perm = await nativeMod.requestPermissionsAsync();
-        if (!perm.granted) {
-          throw new VoiceError(
-            'Microphone permission denied. Attach an audio file or enter ratings manually.',
-          );
-        }
-      }
-      const startedAt = Date.now();
-      await nativeMod.startRecordingAsync();
-      return {
-        stop: async () => {
-          const res = await nativeMod.stopRecordingAsync!();
-          if (!res?.uri) throw new VoiceError('Recording stopped without audio.');
-          const file = new DeviceFile(res.uri);
-          const bytes = await file.arrayBuffer();
-          return {
-            bytes,
-            durationMs: typeof res.durationMillis === 'number' ? res.durationMillis : Date.now() - startedAt,
-            capturedAt: new Date().toISOString(),
-          };
-        },
-        cancel: async () => {
-          try {
-            await nativeMod.stopRecordingAsync!();
-          } catch {
-            // Ignore cancel errors
-          }
-        },
-      };
+      return startNativeVoice(
+        requireOptionalNativeModule<NativeVoiceModule>('ExpoAudio'),
+        Platform.OS === 'ios',
+        uri => new DeviceFile(uri).arrayBuffer(),
+      );
     },
   };
 }
@@ -263,7 +244,13 @@ function ConfirmSkipModal({ cancel, confirm }: { cancel: () => void; confirm: ()
   );
 }
 
-export default function Voice({
+export default function Voice(props: VoiceProps) {
+  // Isolate async recorder, upload and analysis callbacks when navigating rooms.
+  const key = JSON.stringify([props.unit.unitId, props.draft.inspectionId, props.room]);
+  return <RoomVoice key={key} {...props} />;
+}
+
+function RoomVoice({
   unit,
   room,
   draft,
@@ -330,32 +317,6 @@ export default function Voice({
     };
   }, []);
 
-  // Reset room-scoped transient state and reload separate AI state when switching inspection or room.
-  useEffect(() => {
-    aiController.current?.abort();
-    uploadController.current?.abort();
-    if (activeRecorder.current) {
-      activeRecorder.current.cancel().catch(() => undefined);
-      activeRecorder.current = null;
-    }
-    if (audioPlayer.current) {
-      audioPlayer.current.pause();
-      releaseVoicePlaybackUri(audioPlayer.current.uri);
-      audioPlayer.current = null;
-    }
-    setAiState(loadRoomAIState(draft.inspectionId, storage));
-    setSyncedRevision(0);
-    setTargetItemId(null);
-    setRecording(false);
-    setUploadingId(null);
-    setUploadPercent(0);
-    setPlayingId(null);
-    setBusyAction(null);
-    setErrorText('');
-    setStatusText('');
-    setConfirmingSkip(false);
-  }, [draft.inspectionId, room, storage]);
-
   useEffect(() => {
     if (!recording) {
       setElapsedSec(0);
@@ -365,10 +326,10 @@ export default function Voice({
     return () => clearInterval(timer);
   }, [recording]);
 
-  // Auto-close skip dialog if skipped externally.
   useEffect(() => {
+    if (!online || draft.skippedAI) aiController.current?.abort();
     if (draft.skippedAI && confirmingSkip) setConfirmingSkip(false);
-  }, [draft.skippedAI, confirmingSkip]);
+  }, [online, draft.skippedAI, confirmingSkip]);
 
   const roomItems = useMemo(() => draft.items.filter(item => item.room === room), [draft.items, room]);
   const itemNameById = useMemo(
@@ -382,13 +343,14 @@ export default function Voice({
   const clips = useMemo(() => voicesForRoom(draft, room), [draft, room]);
   const evidenceSummary = useMemo(() => collectRoomEvidenceSummary(draft, room), [draft, room]);
 
-  const roomUnresolved = useMemo<RetakePrompt[]>(
-    () =>
-      roomItems
-        .map(item => aiState.unresolved[item.itemId])
-        .filter((entry): entry is RetakePrompt => Boolean(entry && entry.room === room)),
-    [aiState.unresolved, room, roomItems],
-  );
+  const retakeGroups = (['rating', 'repair'] as const).map(purpose => {
+    const prompts = purpose === 'rating' ? aiState.unresolved : aiState.unresolvedRepairs;
+    const entries = roomItems.map(item => prompts[item.itemId])
+      .filter((entry): entry is RetakePrompt => Boolean(entry && entry.room === room));
+    return { purpose, entries };
+  }).filter(group => group.entries.length);
+  const roomUnresolved = retakeGroups.flatMap(({ purpose, entries }) =>
+    entries.map(entry => ({ ...entry, purpose })));
 
   const roomRatings = useMemo(
     () =>
@@ -400,15 +362,22 @@ export default function Voice({
     [aiState.ratingSuggestions, room, roomItems],
   );
 
-  const roomRepairs = useMemo(
-    () =>
-      roomItems
-        .map(item => ({ item, suggestion: aiState.repairSuggestions[item.itemId] }))
-        .filter((pair): pair is { item: typeof roomItems[number]; suggestion: RoomRepairSuggestion } =>
-          Boolean(pair.suggestion && pair.suggestion.room === room),
-        ),
-    [aiState.repairSuggestions, room, roomItems],
+  const availableRepairs = useMemo(
+    () => repairSuggestionsForP1(aiState, draft, effectiveRevision),
+    [aiState, draft, effectiveRevision],
   );
+  const roomRepairs = roomItems.flatMap(item => {
+    const suggestion = availableRepairs.find(s => s.itemId === item.itemId);
+    return suggestion ? [{ item, suggestion }] : [];
+  });
+  const lastRepairs = useRef<string | null>(null);
+  useEffect(() => {
+    if (!onRepairSuggestions) return;
+    const signature = JSON.stringify(availableRepairs);
+    if (lastRepairs.current === signature) return;
+    lastRepairs.current = signature;
+    onRepairSuggestions(availableRepairs);
+  }, [availableRepairs, onRepairSuggestions]);
 
   const target = useMemo(() => {
     try {
@@ -422,12 +391,10 @@ export default function Voice({
     aiStateRef.current = next;
     setAiState(next);
     saveRoomAIState(next, storage);
-    if (onRepairSuggestions) {
-      onRepairSuggestions(repairSuggestionsForP1(next, draftRef.current, revisionRef.current));
-    }
   }
 
   async function saveCapturedClip(recorded: RecordedAudio, replaceClip?: VoiceClip) {
+    if (!mounted.current) return;
     const activeTarget = replaceClip
       ? voiceTarget(unitRef.current, draftRef.current, replaceClip.room, replaceClip.itemIds)
       : target;
@@ -459,6 +426,8 @@ export default function Voice({
       setErrorText('An inspection date is required before recording voice evidence.');
       return;
     }
+    if (busyAction || activeRecorder.current) return;
+    setBusyAction('recording');
     try {
       const adapter = recorderImpl ?? defaultRecorder();
       const handle = await adapter.start();
@@ -470,6 +439,8 @@ export default function Voice({
       setRecording(true);
     } catch (err) {
       setErrorText(safeMessage(err, 'Microphone unavailable. Attach an audio file or enter ratings manually.'));
+    } finally {
+      if (mounted.current) setBusyAction(null);
     }
   }
 
@@ -527,12 +498,31 @@ export default function Voice({
       releaseVoicePlaybackUri(audioPlayer.current.uri);
       audioPlayer.current = null;
     }
-    if (Platform.OS !== 'web' || typeof globalThis.Audio === 'undefined') {
+    const native = Platform.OS === 'web' ? null : requireOptionalNativeModule<NativePlayback>('ExpoAudio');
+    if (Platform.OS === 'web' ? typeof globalThis.Audio === 'undefined' : !native?.AudioPlayer) {
       setStatusText(`Saved locally (${formatDuration(clip.durationMs)} · ${Math.max(1, Math.round(clip.sizeBytes / 1024))} KB).`);
       return;
     }
     try {
       const uri = await voicePlaybackUri(clip);
+      if (!mounted.current) {
+        releaseVoicePlaybackUri(uri);
+        return;
+      }
+      if (native?.AudioPlayer) {
+        const player = new native.AudioPlayer({ uri }, 250, false);
+        const subscription = player.addListener('playbackStatusUpdate', status => {
+          if (status.didJustFinish && audioPlayer.current?.uri === uri) {
+            audioPlayer.current.pause();
+            audioPlayer.current = null;
+            if (mounted.current) setPlayingId(null);
+          }
+        });
+        audioPlayer.current = { uri, pause: () => { subscription.remove(); player.remove(); } };
+        setPlayingId(clip.mediaId);
+        player.play();
+        return;
+      }
       const audio = new Audio(uri);
       audio.onended = () => {
         releaseVoicePlaybackUri(uri);
@@ -551,6 +541,9 @@ export default function Voice({
       setPlayingId(clip.mediaId);
       await audio.play();
     } catch (err) {
+      audioPlayer.current?.pause();
+      if (audioPlayer.current) releaseVoicePlaybackUri(audioPlayer.current.uri);
+      audioPlayer.current = null;
       setPlayingId(null);
       setErrorText(safeMessage(err, 'Local voice clip is unavailable. Record or attach it again.'));
     }
@@ -608,7 +601,7 @@ export default function Voice({
       setErrorText('Room AI is unavailable offline. Continue entering ratings manually.');
       return;
     }
-    if (draftRef.current.skippedAI && purpose === 'rating') {
+    if (draftRef.current.skippedAI) {
       setErrorText('Room AI was skipped for this inspection. Enter ratings manually.');
       return;
     }
@@ -621,10 +614,16 @@ export default function Voice({
     const controller = new AbortController();
     aiController.current = controller;
 
+    const submittedDraft = draftRef.current;
     let activeRevision = revisionRef.current;
     try {
       if (syncDraft) {
-        const synced = await syncDraft(draftRef.current);
+        const synced = await syncDraft(submittedDraft);
+        if (!mounted.current || controller.signal.aborted || draftRef.current.skippedAI) return;
+        if (revisionRef.current > synced.revision) {
+          setStatusText('The inspection changed while saving. Review the latest edits and retry.');
+          return;
+        }
         activeRevision = synced.revision;
         revisionRef.current = synced.revision;
         if (mounted.current) setSyncedRevision(synced.revision);
@@ -632,14 +631,14 @@ export default function Voice({
       if (!mounted.current || controller.signal.aborted) return;
 
       const { payload, context }: { payload: ReturnType<typeof buildRoomAIRequest>['payload']; context: InFlightRoomAIContext } =
-        buildRoomAIRequest(draftRef.current, room, purpose, activeRevision, {
+        buildRoomAIRequest(submittedDraft, room, purpose, activeRevision, {
           online: true,
           onlyItemIds,
         });
 
       const response = await requestRoomAISuggestions(
         defaultApiOrigin(apiBaseUrl),
-        draftRef.current.inspectionId,
+        submittedDraft.inspectionId,
         payload,
         { fetchImpl, signal: controller.signal },
       );
@@ -676,8 +675,10 @@ export default function Voice({
         setErrorText(safeMessage(err, 'Room AI unavailable. Your local evidence is safe; continue manually.'));
       }
     } finally {
-      if (aiController.current === controller) aiController.current = null;
-      if (mounted.current) setBusyAction(null);
+      if (aiController.current === controller) {
+        aiController.current = null;
+        if (mounted.current) setBusyAction(null);
+      }
     }
   }
 
@@ -912,20 +913,20 @@ export default function Voice({
           </Text>
         </Pressable>
 
-        {roomUnresolved.length > 0 && (
+        {retakeGroups.map(({ purpose, entries }) => (
           <Pressable
+            key={purpose}
             accessibilityRole="button"
-            accessibilityLabel={`Resubmit ${roomUnresolved.length} unresolved items`}
             disabled={aiDisabled}
             accessibilityState={{ disabled: aiDisabled }}
             style={[styles.secondaryBtn, aiDisabled && styles.disabled]}
-            onPress={() => runRoomAI('rating', roomUnresolved.map(u => u.itemId))}
+            onPress={() => runRoomAI(purpose, entries.map(entry => entry.itemId))}
           >
             <Text style={styles.linkText}>
-              Resubmit {roomUnresolved.length} unresolved {roomUnresolved.length === 1 ? 'item' : 'items'}
+              Resubmit {entries.length} unresolved {purpose === 'rating' ? 'rating' : 'repair'} {entries.length === 1 ? 'item' : 'items'}
             </Text>
           </Pressable>
-        )}
+        ))}
 
         <View style={ui.row}>
           <Pressable
@@ -961,9 +962,9 @@ export default function Voice({
             Add specific evidence for these items, upload it, then tap Resubmit above—or enter ratings manually.
           </Text>
           {roomUnresolved.map(retake => (
-            <View key={retake.itemId} style={styles.retakeRow}>
+            <View key={retake.purpose + ':' + retake.itemId} style={styles.retakeRow}>
               <View style={ui.between}>
-                <Text style={[ui.heading, { flex: 1 }]}>{retake.name}</Text>
+                <Text style={[ui.heading, { flex: 1 }]}>{retake.name} · {retake.purpose === 'rating' ? 'Rating' : 'Repair'}</Text>
                 <Text style={styles.warnBadge}>{CODE_BADGES[retake.code] ?? 'Needs retake'}</Text>
               </View>
               <Text style={ui.body}>{retake.prompt}</Text>
@@ -996,7 +997,7 @@ export default function Voice({
       )}
 
       {/* Grounded rating suggestions — strictly separate from manual ratings */}
-      {roomRatings.length > 0 && (
+      {!draft.skippedAI && roomRatings.length > 0 && (
         <View style={ui.card}>
           <Text style={ui.kicker}>RATING SUGGESTIONS · {roomRatings.length}</Text>
           {roomRatings.map(({ item, stored }) => {
@@ -1076,6 +1077,7 @@ export default function Voice({
         <ConfirmSkipModal
           cancel={() => setConfirmingSkip(false)}
           confirm={() => {
+            aiController.current?.abort();
             setConfirmingSkip(false);
             onSkipAI();
           }}
